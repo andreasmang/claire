@@ -15,20 +15,25 @@ WITH_DOUBLE = no
 #enable debugging information (yes, no)
 WITH_DEBUG = no
 
-WITH_DEBUG = no
-
 WITH_DEVELOP = no
 
-WITH_CUDA_MPI = yes
+WITH_CUDA_MPI = no
 
-BUILD_TARGET = X86
-GPU_VERSION = 
-CPP_VERSION = c++11
+#BUILD_TARGET = POWER9
+#GPU_VERSION = 70
+#CPP_VERSION = c++11
+CPP_VERSION = c++14
+
 
 include config.mk
 include filelist.mk
 
-all: .PRIMARY $(PRESTEPS) $(BINS)
+# header dependencies: the compilers write <object>.d next to each object file, so that
+# changing a header rebuilds every object that includes it (included at the end of this
+# file, so that 'all' stays the default goal)
+DEPFLAGS = -MMD -MP -MF $@.d -MT $@
+
+all: .PRIMARY $(BINS)
 	@echo "================================================================================"
 	@echo "writing cache"
 	@echo $(CACHE) > make.cache
@@ -39,6 +44,68 @@ all: .PRIMARY $(PRESTEPS) $(BINS)
 	@echo "Building"
 	@echo "================================================================================"
 
+# run all unit test groups: make BUILD_TEST=yes test
+# TEST_LAUNCH starts each run, e.g. on Slurm: TEST_LAUNCH="srun --overlap -n 1 --mpi=pmix"
+# (-n 2 or more tests the multi-rank code paths); TEST_ARGS are passed to every run,
+# e.g. TEST_ARGS="--grid-size 64"
+TEST_GROUPS = interpolation forward trajectory gradient hessian regularization differentiation spectral \
+              jacobian registration
+TEST_LAUNCH ?=
+TEST_ARGS ?=
+TEST_LOG_DIR = $(BUILD_DIR)/test-logs
+
+# unit test of the command line option table; needs only a C++ compiler (no PETSc, MPI or
+# CUDA), e.g. 'make test-options CXX=c++' on a laptop
+$(BUILD_DIR)/testoptions: $(SRC_DIR)/OptionTable.cpp $(SRC_DIR)/UnitTests/TestOptionTable.cpp include/OptionTable.hpp
+	-@$(MKDIR) $(dir $@)
+	@echo linking $@
+	@$(CXX) -std=$(CPP_VERSION) -O1 -Wall -Iinclude $(SRC_DIR)/OptionTable.cpp $(SRC_DIR)/UnitTests/TestOptionTable.cpp -o $@
+
+test-options: $(BUILD_DIR)/testoptions
+	@cd $(BUILD_DIR) && ./testoptions
+
+# end-to-end tests of the command lines (claire, claire-tools, ...) on a small synthetic
+# problem: exit codes, error messages, old and new option names, config files (needs a GPU;
+# outputs and logs in $(BUILD_DIR)/test-cli); also part of 'make test'
+test-cli: all
+	@echo "running command line tests"
+	@./scripts/test-cli.sh "$(BUILD_DIR)" "$(TEST_LAUNCH)"
+
+# smoke test of the Python bindings (BUILD_PYTHON=yes; one rank): registers two images with
+# pyclaire; also part of 'make test' if BUILD_PYTHON=yes. It runs in another folder and without
+# LD_LIBRARY_PATH: _pyclaire.so must find lib/libclaire.so by its run path
+TEST_PYTHON = (cd $(BUILD_DIR) && $(TEST_LAUNCH) python3 $(abspath scripts/test-pyclaire.py) \
+              $(abspath $(LIB_DIR)))
+ifeq ($(BUILD_PYTHON), yes)
+test-python: all
+	@echo "running Python test"
+	@$(TEST_PYTHON)
+else
+test-python:
+	$(error 'make test-python' needs the Python bindings; run 'make BUILD_PYTHON=yes test-python')
+endif
+
+ifeq ($(BUILD_TEST), yes)
+test: all test-options
+	@mkdir -p $(TEST_LOG_DIR)
+	@echo "running unit tests (logs in $(TEST_LOG_DIR))"
+	@failed=""; \
+	for t in $(TEST_GROUPS); do \
+	  $(TEST_LAUNCH) $(BUILD_DIR)/claire-test $$t $(TEST_ARGS) > $(TEST_LOG_DIR)/$$t.log 2>&1; rc=$$?; \
+	  summary=`grep "unit test summary" $(TEST_LOG_DIR)/$$t.log | sed 's/unit test summary: //'`; \
+	  printf "  %-15s exit %d  %s\n" $$t $$rc "$$summary"; \
+	  if [ $$rc -ne 0 ]; then failed="$$failed $$t"; fi; \
+	done; \
+	if [ -n "$$failed" ]; then echo "FAILED:$$failed"; else echo "all unit test groups passed"; fi; \
+	echo "running command line tests"; \
+	./scripts/test-cli.sh "$(BUILD_DIR)" "$(TEST_LAUNCH)" || failed="$$failed command-line"; \
+	$(if $(filter yes,$(BUILD_PYTHON)),echo "running Python test"; $(TEST_PYTHON) || failed="$$failed python";) \
+	if [ -n "$$failed" ]; then echo "FAILED:$$failed"; exit 1; fi
+else
+test:
+	$(error 'make test' needs the unit tests; run 'make BUILD_TEST=yes test')
+endif
+
 $(BUILD_DIR)/%: $(OBJ_DIR)/$(APP_DIR)/%.o $(OBJS)
 	-@$(MKDIR) $(dir $@)
 ifdef VERBOSE
@@ -48,14 +115,17 @@ else
 	@$(CXX) $(addprefix -L,$(LIBRARIES)) $^ $(LDFLAGS) -o $@
 endif
 
+# the soname makes the programs and _pyclaire.so (linked with lib/libclaire.so) load
+# "libclaire.so" through their run path; without it they load "lib/libclaire.so", which is
+# relative to the current folder, so they only started in the CLAIRE folder
 $(LIB_DIR)/libclaire.so: $(CPU_OBJS) $(GPU_OBJS)
 	-@$(MKDIR) $(dir $@)
 	@echo "export LD_LIBRARY_PATH=$(abspath $(LIB_DIR)):\$$LD_LIBRARY_PATH" > env_source.sh
 ifdef VERBOSE
-	$(CXX) $(addprefix -L,$(LIBRARIES)) $^ $(subst -lclaire,,$(LDFLAGS)) -shared -o $@
+	$(CXX) $(addprefix -L,$(LIBRARIES)) $^ $(subst -lclaire,,$(LDFLAGS)) -shared -Wl,-soname,libclaire.so -o $@
 else
 	@echo linking $@
-	@$(CXX) $(addprefix -L,$(LIBRARIES)) $^ $(subst -lclaire,,$(LDFLAGS)) -shared -o $@
+	@$(CXX) $(addprefix -L,$(LIBRARIES)) $^ $(subst -lclaire,,$(LDFLAGS)) -shared -Wl,-soname,libclaire.so -o $@
 endif
 
 $(LIB_DIR)/_pyclaire.so: $(LIB_DIR)/libclaire.so $(SWIG_OBJS)
@@ -70,19 +140,28 @@ endif
 $(OBJ_DIR)/%.co: %.cu
 	-@$(MKDIR) $(dir $@)
 ifdef VERBOSE
-	$(NVCC) -ccbin $(CXX) $(NVCCFLAGS) $(addprefix -I,$(INCLUDES)) $^ -o $@
+	$(NVCC) -ccbin $(CXX) $(NVCCFLAGS) $(addprefix -I,$(INCLUDES)) $< -o $@ $(DEPFLAGS)
 else
 	@echo building $@
-	@$(NVCC) -ccbin $(CXX) $(NVCCFLAGS) $(addprefix -I,$(INCLUDES)) $^ -o $@
+	@$(NVCC) -ccbin $(CXX) $(NVCCFLAGS) $(addprefix -I,$(INCLUDES)) $< -o $@ $(DEPFLAGS)
 endif
+
+# the files that print the version (GIT_VERSION, see config.mk) are recompiled when it changes
+# (e.g., after a git pull), and only then: the recipe rewrites the file only for a new version
+VERSION_OBJS = $(filter %/RegOpt.o %/RegOptOptions.o %/RegToolsOpt.o %/BenchmarkOpt.o,$(CPU_OBJS))
+$(VERSION_OBJS): $(OBJ_DIR)/version
+$(OBJ_DIR)/version: FORCE
+	-@$(MKDIR) $(dir $@)
+	@echo '$(GIT_VERSION)' | cmp -s - $@ || echo '$(GIT_VERSION)' > $@
+FORCE:
 
 $(OBJ_DIR)/%.o: %.cpp
 	-@$(MKDIR) $(dir $@)
 ifdef VERBOSE
-	$(CXX) $(CXXFLAGS) $(addprefix -I,$(INCLUDES)) $^ -o $@
+	$(CXX) $(CXXFLAGS) $(addprefix -I,$(INCLUDES)) $< -o $@ $(DEPFLAGS)
 else
 	@echo building $@
-	@$(CXX) $(CXXFLAGS) $(addprefix -I,$(INCLUDES)) $^ -o $@
+	@$(CXX) $(CXXFLAGS) $(addprefix -I,$(INCLUDES)) $< -o $@ $(DEPFLAGS)
 endif
 
 %_wrap.swig.cpp: %.i
@@ -159,6 +238,11 @@ clean:
 	$(RM) make.cache
 	@echo "================================================================================"
 
-.PHONY: config clean
+rebuild: | clean  all
 
-.PRECIOUS: %.o %.cpp
+.PHONY: config clean test test-options test-cli test-python
+
+.PRECIOUS: %.o %.cpp $(OBJ_DIR)/%.o
+
+# header dependencies written by the compilers (see DEPFLAGS)
+-include $(shell find $(OBJ_DIR) -name '*.d' 2>/dev/null)

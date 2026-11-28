@@ -496,6 +496,38 @@ PetscErrorCode ScaField::CopyFrame(IntType src) {
 }
 
 /********************************************************************
+ * @brief copy a single frame to all timesteps
+ *******************************************************************/
+PetscErrorCode ScaField::CopyFrameFrom(IntType dst, ScaField *vec) {
+  PetscErrorCode ierr = 0;
+  ScalarType *ptr = nullptr, *orig = nullptr, *dest = nullptr;
+  PetscFunctionBegin;
+  
+  ierr = Assert(this->m_Type == AccessType::None, "can't copy with ongoing access"); CHKERRQ(ierr);
+  ierr = Assert(dst >= 0 && dst < this->m_Dim[2], "index out of range"); CHKERRQ(ierr);
+  
+  ierr = GetRawPointerReadWrite(this->m_X, &ptr); CHKERRQ(ierr);
+  
+  dest = ptr + dst*this->m_Size[1];
+  
+  ierr = GetRawPointerReadWrite(vec->m_X, &orig); CHKERRQ(ierr);
+#ifndef REG_HAS_CUDA
+  std::copy(orig, orig + this->m_Size[1], dest);
+#else
+  cudaMemcpy((void*)dest,(void*)orig,sizeof(ScalarType)*this->m_Size[1],cudaMemcpyDeviceToDevice);
+#endif
+
+#ifdef REG_HAS_CUDA
+  cudaDeviceSynchronize();
+#endif
+  
+  ierr = RestoreRawPointerReadWrite(this->m_X, &ptr); CHKERRQ(ierr);
+  ierr = RestoreRawPointerReadWrite(vec->m_X, &dest); CHKERRQ(ierr);
+  
+  PetscFunctionReturn(ierr);
+}
+
+/********************************************************************
  * @brief set value
  *******************************************************************/
 PetscErrorCode ScaField::Set(ScalarType value) {
@@ -518,7 +550,7 @@ PetscErrorCode ScaField::DebugInfo(std::string str, int line, const char *file) 
       ScalarType maxval, minval, nvx1;
       std::stringstream ss;
       
-    if (this->m_Opt->m_Verbosity > 3) {
+    /*if (this->m_Opt->m_Verbosity > 3) {
       ScalarType *p_x1;
       size_t fingerprint = 0;
       ierr = VecGetArray(this->m_X, &p_x1); CHKERRQ(ierr);
@@ -536,7 +568,7 @@ PetscErrorCode ScaField::DebugInfo(std::string str, int line, const char *file) 
       ss  << str << " hash: " << std::hex << fingerprint;
       ierr = DbgMsgCall(ss.str(), line, file, 3); CHKERRQ(ierr);
       ss.str(std::string()); ss.clear();
-    }
+    }*/
 
       ierr = VecNorm(this->m_X, NORM_2, &nvx1); CHKERRQ(ierr);
       ss  << str << " 2-norm: " << std::scientific

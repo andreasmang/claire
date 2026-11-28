@@ -23,6 +23,7 @@
 // local includes
 #include "CLAIREUtils.hpp"
 #include "Spectral.hpp"
+#include "OptionTable.hpp"
 #include <vector>
 #include <string>
 //#include "ARGVParser.hpp"
@@ -73,8 +74,10 @@ enum DMType {
 enum ParaContType {
     PCONTOFF,
     PCONTBINSEARCH,
+    PCONTBINSEARCH2D,
     PCONTREDUCESEARCH,
-    PCONTINUATION
+    PCONTINUATION,
+    PCONTINUATION2D,
 };
 
 
@@ -97,6 +100,7 @@ enum DifferentiationType {
 
 /*! hessian mat vec type */
 enum HessianMatVecType {
+    IDENTITY,
     DEFAULTMATVEC,
     H0MATVEC,
     PRECONDMATVEC,
@@ -128,6 +132,7 @@ enum PrecondMeth {
     NOPC,      ///< no preconditioner
     H0,        ///< H(v=0)^-1 preconditioner
     H0MG,      ///< H(v=0)^-1 preconditioner with multi grid
+    SYMMG,     ///< 2 level PC with regular MATVEC
 };
 
 
@@ -206,6 +211,8 @@ enum CounterType {
     IP,            ///< interpolation execution time
     FFT,           ///< fft evaluations
     ITERATIONS,    ///< number of outer iterations
+    LEVEL,
+    GNITERLEVEL,
     NCOUNTERS,     ///< to allocate the counters
 };
 
@@ -222,6 +229,7 @@ enum LogType{
     LOGDIST,
     LOGCONV,
     LOGKSPRES,
+    LOGRELKSPRES,
     LOGJAC,
     LOGLOAD,
     LOGGRAD,
@@ -235,6 +243,10 @@ enum StopCondType{
     GRADOBJ,
 };
 
+enum H0Init {
+  INITM0,
+  INITM1
+};
 
 struct ReadWriteFlags {
     bool readfiles;           ///< internal flag to indicate that we read files
@@ -251,7 +263,8 @@ struct ReadWriteFlags {
     bool referenceim;         ///< write reference image (original dataset)
     bool deftemplate;         ///< write deformed/transported template
     bool deffield;            ///< write deformation field (displacement field)
-    bool invdeffield;            ///< write deformation field (displacement field)
+    bool invdeffield;         ///< write deformation field (displacement field)
+    bool divdeffield;         ///< write norm(displacement field) * divergence(displacement field) to file
     bool velocity;            ///< write velocity field
 };
 
@@ -321,6 +334,7 @@ struct Optimization {
 /* parameters for krylov solver */
 struct KrylovMethod {
     int maxiter;                    ///< max number of iterations for krylov solver
+    int premaxiter;                 ///< max number of iterations for krylov solver in pre solves
     IntType iter;                   ///< current number of iterations for krylov solver
     ScalarType tol[3];              ///< tolerances for krylov method
     FSeqType fseqtype;              ///< forcing sequence type
@@ -346,6 +360,7 @@ struct KrylovMethod {
     bool eigvalsestimated;          ///< flag if eigenvalues have already been estimated
     bool checkhesssymmetry;         ///< check symmetry of hessian operator
     ScalarType hessshift;           ///< perturbation to hessian operator
+    H0Init h0init;
 };
 
 
@@ -361,7 +376,10 @@ struct ParCont {
     ParaContType strategy;                              ///< flag for parameter continuation strategy
     bool enabled;                                       ///< flag: parameter continuation using different strategies
     ScalarType targetbeta;                              ///< target regularization parameter
+    ScalarType targetbetaw;                              ///< target regularization parameter
     ScalarType beta0;                                   ///< initial regularization parameter
+    ScalarType betaw0;                                   ///< initial regularization parameter
+    ScalarType betawmin;
     ScalarType stepsize;
 };
 
@@ -396,7 +414,8 @@ struct GridCont {
 /* parameters/containers for monitoring registration */
 struct Monitor {
     bool detdgradenabled;       ///< flag to monitor jacobian during iterations
-    ScalarType detdgradmin;     ///< min value of determinant of deformation gradient det(grad(y))
+    bool detdgradcomputed;      ///< true once detdgradmin/max/mean hold computed values
+    ScalarType detdgradmin;    ///< min value of determinant of deformation gradient det(grad(y))
     ScalarType detdgradmax;     ///< max value of determinant of deformation gradient det(grad(y))
     ScalarType detdgradmean;    ///< mean value of determinant of deformation gradient det(grad(y))
     ScalarType detdgradbound;   ///< lower bound of determinant of deformation gradient det(grad(y))
@@ -441,6 +460,7 @@ struct FourierTransform {
 struct DifferentiationScheme {
     DifferentiationType diffReg;
     DifferentiationType diffPDE;
+    bool fastLeray;
 };
 
 struct RegFlags {
@@ -465,19 +485,35 @@ struct PDESolver {
     ScalarType cflnumber;
     bool monitorcflnumber;
     bool adapttimestep;
+    bool fastpde;
 };
 
 
 /*! parameter for grid continuation */
 struct Logger {
     enum TimerValue {LOG = 0, MIN, MAX, AVG, NVALTYPES};
+#ifdef WITH_DEVELOP
+    std::vector<double>       GNtime;
+    std::vector<unsigned int> GNlevel;
+    std::vector<unsigned int> GNKiter;
+    std::vector<unsigned int> GNstep;
+#endif
     std::vector<ScalarType> distance;        ///< convergence for residual
     std::vector<ScalarType> regularization;  ///< convergence for regularization
     std::vector<ScalarType> objective;       ///< convergence for objective
     std::vector<ScalarType> gradnorm;        ///< gradient norm
     std::vector<int> newtoniterations;       ///< iterations of solver
+    
+    //KSP
     std::vector<ScalarType> krylovresidual;  ///< residual of krylov method
     std::vector<int> kryloviterations;       ///< iterations of krylov method
+#ifdef WITH_DEVELOP
+    std::vector<double> KSPtimestamp;
+    std::vector<unsigned int> KSPGNiter;
+    std::vector<unsigned int> KSPGNstep;
+    std::vector<unsigned int> KSPKiter;
+    std::vector<unsigned int> KSPlevel;
+#endif
     ScalarType finalresidual[4];
     bool enabled[NLOGFLAGS];
 
@@ -492,6 +528,7 @@ struct Logger {
 
 
 struct MemoryFlags {
+    bool reducedmemory;
     bool savestategrad;       ///< save gradient of state variable for all timesteps
     bool savestategradx;       ///< save interpolated gradient of state variable for all timesteps
 };
@@ -515,7 +552,7 @@ class RegOpt {
     }
 
     PetscErrorCode SetParameter(const std::vector<std::string>& args);
-  
+
     ScalarType GetBetaMinParaCont();
 
     PetscErrorCode GetSizes(IntType*, IntType&, IntType&);
@@ -533,6 +570,7 @@ class RegOpt {
     inline unsigned int GetCounter(CounterType id) {return this->m_Counter[id];}
     inline void IncrementCounter(CounterType id) {this->m_Counter[id]++;}
     inline void IncrementCounter(const CounterType id, const int i) {this->m_Counter[id] += i;}
+    inline void SetCounter(const CounterType id, const int i) {this->m_Counter[id] = i;}
 
     inline void IncreaseFFTTimers(const double timers[NFFTTIMERS]) {
         for (int i = 0; i < NFFTTIMERS; ++i) {
@@ -546,10 +584,29 @@ class RegOpt {
     }
 
     inline void LogKSPResidual(const int i, const ScalarType value){
+#ifdef WITH_DEVELOP
+        //ZeitGeist_define(CLAIRE_ALL);
+        //this->m_Log.KSPtimestamp.push_back(ZeitGeist_diff(CLAIRE_ALL));
+        double time;
+        this->GetTimer(T2SEXEC, time);
+        this->m_Log.KSPtimestamp.push_back(time);
+        this->m_Log.KSPGNiter.push_back(this->GetCounter(ITERATIONS));
+        this->m_Log.KSPGNstep.push_back(this->GetCounter(GNITERLEVEL));
+        this->m_Log.KSPKiter.push_back(this->GetCounter(HESSMATVEC));
+        this->m_Log.KSPlevel.push_back(this->GetCounter(LEVEL));
+#endif
         this->m_Log.krylovresidual.push_back(value);
         this->m_Log.kryloviterations.push_back(i);
     }
     inline void LogConvergence(const int i, const ScalarType J, const ScalarType D, const ScalarType R){
+#ifdef WITH_DEVELOP
+        double time;
+        this->GetTimer(T2SEXEC, time);
+        this->m_Log.GNtime.push_back(time);
+        this->m_Log.GNlevel.push_back(this->GetCounter(LEVEL));
+        this->m_Log.GNKiter.push_back(this->GetCounter(HESSMATVEC));
+        this->m_Log.GNstep.push_back(this->GetCounter(GNITERLEVEL));
+#endif
         this->m_Log.distance.push_back(D);
         this->m_Log.regularization.push_back(R);
         this->m_Log.objective.push_back(J);
@@ -562,6 +619,7 @@ class RegOpt {
     ScalarType ComputeFFTScale();
 
     PetscErrorCode StartTimer(TimerType);
+    PetscErrorCode GetTimer(TimerType, double&);
     PetscErrorCode StopTimer(TimerType);
     PetscErrorCode ResetTimers(void);
     PetscErrorCode ResetTimer(TimerType);
@@ -621,6 +679,7 @@ class RegOpt {
 
     bool m_SetupDone;
     bool m_StoreCheckPoints;
+    bool m_SolverConverged;              ///< set by the optimizer at the end of the solve (exit code 3 if not)
 
     int m_CartGridDims[2];
     unsigned int m_NumThreads;
@@ -629,13 +688,14 @@ class RegOpt {
     unsigned int m_Indent;
     int m_Verbosity;
     std::vector<int> m_LabelIDs;       ///< label ids
-    std::vector<ScalarType> m_ObjWts;  ///< Objective function component weights
+    int m_BckgLabelID;
+    std::vector<ScalarType> m_ObjWts;  ///< objective function component weights
     std::string m_PostFix;
-    
+
 #ifdef REG_HAS_CUDA
     int m_gpu_id;                      ///< id of used GPU
 #endif
-    int rank;                          ///< process id 
+    int rank;                          ///< process id
     int rank_cnt;                      ///< number of processes
 
 
@@ -649,12 +709,38 @@ class RegOpt {
     virtual PetscErrorCode Usage(bool advanced = false);
     virtual PetscErrorCode CheckArguments(void);
     //virtual PetscErrorCode SetupParser(void);
+
+    // shared command line options (see OptionTable.hpp); each binary registers the groups it
+    // uses, so that every option is defined in one place
+    void RegisterGridOptions(OptionTable&);            // --grid-size, --time-steps
+    void RegisterParallelOptions(OptionTable&);        // --mpi-grid, --threads
+    // --pde-solver, --interp-order, --adapt-time-steps, --cfl, --monitor-cfl; rk2a: also --pde-solver rk2a
+    void RegisterPDESolverOptions(OptionTable&, bool rk2a = false);
+    void RegisterRegularizationOptions(OptionTable&);  // --regularization, --beta, --beta-div
+    void RegisterDistanceOptions(OptionTable&);        // --distance
+    void RegisterOptMethodOptions(OptionTable&);       // --hessian
+    void RegisterImageOptions(OptionTable&, bool reference);  // [--reference], --template
+    void RegisterVelocityOptions(OptionTable&);        // --velocity-x1/x2/x3
+    void RegisterInputOptions(OptionTable&);           // --template, --velocity-x1/x2/x3
+    void RegisterOutputOptions(OptionTable&);          // --output
+    void RegisterSmoothingOptions(OptionTable&);       // --sigma, --no-smoothing
+    void RegisterJacobianOptions(OptionTable&);        // --jacobian-of-inverse, --jacobian-from-displacement
+    void RegisterVerbosityOptions(OptionTable&);       // -v/--verbose, --verbosity, --debug
+    void RegisterClaireOptions(OptionTable&);          // all options of claire
+    // settings of claire that depend on several options (after parsing; throws OptionError)
+    PetscErrorCode ApplyClaireOptions(const OptionTable&);
+    // the number of image components is the number of --reference/--template files
+    void ResolveImageComponents(bool componentsgiven);
+    // parses args with the table; prints the help, the version or the settings (on rank 0)
+    // and throws OptionExit(0) if they were requested; throws OptionError for invalid input;
+    // warns (stderr) about old option names
+    PetscErrorCode ParseOptions(OptionTable&, const std::vector<std::string>& args, const std::string& program);
     PetscErrorCode SetPresetParameters();
     PetscErrorCode WriteWorkLoadLog();
     PetscErrorCode WriteWorkLoadLogReadable();
     PetscErrorCode WriteWorkLoadLog(std::ostream&);
     PetscErrorCode WriteWorkLoadLogReadable(std::ostream&);
-    PetscErrorCode WriteKSPLog();
+    PetscErrorCode WriteKSPLog(bool);
     PetscErrorCode WriteConvergenceLog();
     PetscErrorCode WriteFinalResidualLog();
 
@@ -672,12 +758,23 @@ class RegOpt {
     double m_TTSSlowest;
     double m_FFTSlowest;
     int m_IDSlowest;
-    
+
     //ARGVParser m_Parser;
 };
 
 
 
+
+// command line helpers, shared by the option classes of all binaries
+// prints msg (if not empty) and the valid values (if given), and exits with code 2
+PetscErrorCode CommandLineError(const std::string& msg, const std::string& valid = "");
+// value of a numeric option; errors out (CommandLineError) if value is not a number
+double ArgReal(const char* option, const char* value);
+int ArgInt(const char* option, const char* value);
+// prints an OptionError (message, valid values, hint) on rank 0, to stderr
+void PrintOptionError(const OptionError&);
+// prints the version and the build configuration on rank 0
+void PrintVersion(const std::string& program);
 
 }  // namespace reg
 

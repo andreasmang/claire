@@ -611,6 +611,7 @@ PetscErrorCode CLAIREInterface::SetupData(Vec& mR, Vec& mT) {
     
     nc = this->m_Opt->m_Domain.nc;
     // presmoothing, if necessary
+    
     if (!this->m_Opt->m_RegFlags.runsynprob && this->m_IsTemplateSet && this->m_IsReferenceSet) {
         ierr = Assert(this->m_TemplateImage != NULL, "null pointer"); CHKERRQ(ierr);
         ierr = Assert(this->m_ReferenceImage != NULL, "null pointer"); CHKERRQ(ierr);
@@ -618,23 +619,27 @@ PetscErrorCode CLAIREInterface::SetupData(Vec& mR, Vec& mT) {
         // allocate
         ierr = VecDuplicate(this->m_TemplateImage, &mT); CHKERRQ(ierr);
         ierr = VecDuplicate(this->m_ReferenceImage, &mR); CHKERRQ(ierr);
+        
+        ierr = VecCopy(this->m_ReferenceImage, mR); CHKERRQ(ierr);
+        ierr = VecCopy(this->m_TemplateImage, mT); CHKERRQ(ierr);
 
         if (this->m_Opt->m_RegFlags.applysmoothing) {
             if (this->m_Opt->m_Verbosity > 2) {
               ierr = DbgMsg2("start smoothing"); CHKERRQ(ierr);
             }
+
             if (this->m_PreProc == NULL) {
                 try{this->m_PreProc = new Preprocessing(this->m_Opt);}
                 catch (std::bad_alloc& err) {
                     ierr = reg::ThrowError(err); CHKERRQ(ierr);
                 }
             }
-            ierr = this->m_PreProc->Smooth(mR, this->m_ReferenceImage, nc); CHKERRQ(ierr);
-            ierr = this->m_PreProc->Smooth(mT, this->m_TemplateImage, nc); CHKERRQ(ierr);
-        } else {
+            ierr = this->m_PreProc->Smooth(mR, nc); CHKERRQ(ierr);
+            ierr = this->m_PreProc->Smooth(mT, nc); CHKERRQ(ierr);
+        } /*else {
             ierr = VecCopy(this->m_ReferenceImage, mR); CHKERRQ(ierr);
             ierr = VecCopy(this->m_TemplateImage, mT); CHKERRQ(ierr);
-        }
+        }*/
         ierr = this->m_RegProblem->SetReferenceImage(mR); CHKERRQ(ierr);
         ierr = this->m_RegProblem->SetTemplateImage(mT); CHKERRQ(ierr);
 
@@ -738,6 +743,9 @@ PetscErrorCode CLAIREInterface::Run() {
                        "iter","hess","obj ", "objective (rel)", "mismatch (rel)",
                        "||gradient||_2,rel", "||gradient||_2", "step"); CHKERRQ(ierr);
     if (rank == 0) std::cout << std::string(this->m_Opt->m_LineLength, '-') << std::endl;
+    
+    ZeitGeist_define(CLAIRE_ALL);
+    ZeitGeist_tick(CLAIRE_ALL);
 
     // switch between solvers we have to solve optimization problem
     if (this->m_Opt->m_ParaCont.enabled) {
@@ -778,6 +786,8 @@ PetscErrorCode CLAIREInterface::Run() {
         }
         ierr = this->RunSolver(); CHKERRQ(ierr);
     }
+    
+    ZeitGeist_tock(CLAIRE_ALL);
 
     ierr = this->DispLevelMsg("optimization done", rank); CHKERRQ(ierr);
     ierr = this->Finalize(); CHKERRQ(ierr);
@@ -830,11 +840,12 @@ PetscErrorCode CLAIREInterface::RunSolver() {
 
     if (monitor) {
         boundreached = true; // enter search
-        betastar = this->m_Opt->m_RegNorm.beta[3];
+        //betastar = this->m_Opt->m_RegNorm.beta[3];
         beta     = this->m_Opt->m_RegNorm.beta[0];
 
         // if not set by user, assume something
-        if (betastar == 0.0 || betastar == beta) betastar = beta/1E-1;
+        //if (betastar == 0.0 || betastar == beta) betastar = beta/1E-1;
+        betastar = beta/1E-1;
         ierr = Assert(betastar > beta, "parameter error"); CHKERRQ(ierr);
 
         // we will always enter here
@@ -919,7 +930,6 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaCont() {
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
-
     // do the setup
     ierr = this->SetupSolver(); CHKERRQ(ierr);
 
@@ -928,7 +938,6 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaCont() {
     ierr = Assert(this->m_Optimizer != NULL, "null pointer"); CHKERRQ(ierr);
 
     ierr = this->SetupData(mR, mT); CHKERRQ(ierr);
-    
     ierr = this->m_RegProblem->SetControlVariable(this->m_Solution); CHKERRQ(ierr);
     ierr = this->m_RegProblem->InitializeSolver(); CHKERRQ(ierr);
     ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
@@ -946,6 +955,12 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaCont() {
             ierr = this->RunSolverRegParaContBinarySearch(); CHKERRQ(ierr);
             break;
         }
+        case PCONTBINSEARCH2D:
+        {
+            //ierr = this->RunSolverRegParaContBinarySearch2D(); CHKERRQ(ierr);
+            ierr = this->RunSolverRegParaContBinarySearch2Dv2(); CHKERRQ(ierr);
+            break;
+        }
         case PCONTREDUCESEARCH:
         {
             ierr = this->RunSolverRegParaContReductSearch(); CHKERRQ(ierr);
@@ -954,6 +969,11 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaCont() {
         case PCONTINUATION:
         {
             ierr = this->RunSolverRegParaContReduction(); CHKERRQ(ierr);
+            break;
+        }
+        case PCONTINUATION2D:
+        {
+            ierr = this->RunSolverRegParaContReduction2D(); CHKERRQ(ierr);
             break;
         }
         default:
@@ -974,7 +994,6 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaCont() {
 
 
 
-
 /********************************************************************
  * @brief run the optimizer; we search for an optimal
  * regularization weight using a binary search; we reduce/lift the
@@ -984,14 +1003,16 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaCont() {
  *******************************************************************/
 PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch() {
     PetscErrorCode ierr = 0;
-    int maxsteps, level, rank;
+    int maxsteps, level, rank, nincrease = 0;
     bool stop, boundreached, converged;
+    bool found = false, foundconverged = false;  ///< m_SolutionStar is within the bound; its solve converged
     std::ofstream logwriter;
     std::stringstream ss;
     std::string filename, msg;
     ScalarType beta, betamin, betascale, dbetascale,
                 betastar, betahat, dbeta, dbetamin;
     Vec x = NULL;
+    VecField* m_SolutionStar = NULL;
 
     PetscFunctionBegin;
 
@@ -1001,6 +1022,8 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch() {
     ierr = Assert(this->m_RegProblem != NULL, "null pointer"); CHKERRQ(ierr);
 
     MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+
+    ierr = AllocateOnce(m_SolutionStar, this->m_Opt);  
 
     // get parameters
     betamin = this->m_Opt->GetBetaMinParaCont();
@@ -1070,15 +1093,21 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch() {
             if (level > 0) {
                 break;  ///< if bound reached go home
             } else {
-                // we reached bound in first step -> increase beta
+                // we reached bound in first step -> increase beta (at most maxsteps
+                // times: the bound may not be attainable, e.g., if it is close to 1)
+                if (++nincrease > maxsteps) break;
                 beta /= betascale;
                 level = -1;  ///< reset level to 0
             }
         } else {
             // remember regularization parameter
             betastar = beta;
+            found = true;
+            foundconverged = converged;
             // if we got here, the solution is valid
             ierr = this->m_Solution->SetComponents(x); CHKERRQ(ierr);
+            // m_Solution is updated by Tao after every run, so keep copy of valid solution in m_SolutionStar
+            ierr = m_SolutionStar->Copy(this->m_Solution); CHKERRQ(ierr);
             // reduce beta
             beta *= betascale;
         }
@@ -1096,19 +1125,23 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch() {
             break;
         }
         ++level;
+        this->m_Opt->IncrementCounter(LEVEL, 1);
     }  ///< until we hit the tolerance
 
-    if (this->m_Opt->m_Verbosity > 0) {
+    if (this->m_Opt->m_Verbosity > 0 && found) {
         ierr = DbgMsg("starting fine search for regularization weight"); CHKERRQ(ierr);
     }
 
-    stop = false;  ///< reset search
+    stop = !found;  ///< reset search (nothing to refine without a solution within the bound)
 
     // compute new trial beta
     betahat = betascale*betastar;
     dbeta = (betastar-betahat)/2.0;
     beta = betastar-dbeta;
     ++level;
+    this->m_Opt->IncrementCounter(LEVEL, 1);
+
+    ScalarType vnorm;
 
     // get scale for delta beta; this parameter determines how
     // accurate we solve (how many digits) with respect to the
@@ -1142,6 +1175,7 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch() {
 
         // if we did not converge, beta is too small, also
         ierr = this->m_Optimizer->GetSolutionStatus(converged); CHKERRQ(ierr);
+
         if (converged) {
             // get the solution
             ierr = this->m_Optimizer->GetSolution(x); CHKERRQ(ierr);
@@ -1154,6 +1188,288 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch() {
             // if not, beta is our new best estimate
             if (boundreached) {
                 betahat = beta;
+            } else {
+                betastar = beta;  // new best estimate
+                foundconverged = true;
+
+                // if we got here, the solution is valid
+                ierr = this->m_Solution->SetComponents(x); CHKERRQ(ierr);
+                ierr = m_SolutionStar->Copy(this->m_Solution); CHKERRQ(ierr);
+            }
+        } else {
+            ierr = WrngMsg("solver did not converge"); CHKERRQ(ierr);
+            betahat = beta;
+        }
+
+        // increase or reduce beta
+        dbeta = (betastar - betahat)/2.0;
+        beta = betastar - dbeta;
+        if (fabs(dbeta) < dbetamin) {
+            stop = true;
+            if (this->m_Opt->m_Verbosity > 0) {
+                ss  << std::setw(3) << "update for beta too small ( dbeta="
+                    << fabs(dbeta) << " < " << dbetamin << "=dbetamin )";
+                ierr = DbgMsg(ss.str());
+                ss.str(std::string()); ss.clear();
+            }
+        }
+        ++level;
+        this->m_Opt->IncrementCounter(LEVEL, 1);
+    }
+
+    if (!found) {
+        // the bound was reached for every beta tried: return the last solution
+        // (claire exits with code 3)
+        ierr = WrngMsg("det(grad(y)) is outside the bound (--jacobian-bound) for every beta tried"); CHKERRQ(ierr);
+        betastar = beta;
+        ierr = m_SolutionStar->Copy(this->m_Solution); CHKERRQ(ierr);
+    }
+
+    if (rank == 0) std::cout << std::string(this->m_Opt->m_LineLength, '-') << std::endl;
+    ss << std::scientific << "estimated regularization parameter betav=" << betastar;
+    ierr = Msg(ss.str()); CHKERRQ(ierr);
+    if (rank == 0) std::cout << std::string(this->m_Opt->m_LineLength, '-') << std::endl;
+    ss.str(std::string()); ss.clear();
+
+    // report the returned solution, not the last trial: its beta, its det(grad(y))
+    // (printed at the end), and whether its solve converged (exit code 3 if not)
+    this->m_Opt->m_RegNorm.beta[0] = betastar;
+    ierr = this->m_Solution->Copy(m_SolutionStar); CHKERRQ(ierr);
+    ierr = this->m_RegProblem->ComputeDetDefGrad(m_SolutionStar); CHKERRQ(ierr);
+    this->m_RegProblem->Converged(found && foundconverged);
+
+    // if output folder is set
+    if (!this->m_Opt->m_FileNames.xfolder.empty()) {
+        if (rank == 0) {
+            filename = this->m_Opt->m_FileNames.xfolder;
+            filename += "parameter-continuation-estimated-beta.log";
+            // create output file or append to output file
+            logwriter.open(filename.c_str(), std::ofstream::out | std::ofstream::app);
+            ierr = Assert(logwriter.is_open(), "could not open file for writing"); CHKERRQ(ierr);
+            ss << std::scientific << "betav " << std::setw(3) << std::right << betastar;
+            logwriter << ss.str() << std::endl;
+            ss.str(std::string()); ss.clear();
+        }
+    }
+
+    // wrap up
+    ierr = this->m_RegProblem->Finalize(m_SolutionStar); CHKERRQ(ierr);
+    ierr = Free(m_SolutionStar); CHKERRQ(ierr);
+
+
+    this->m_Opt->Exit(__func__);
+
+    PetscFunctionReturn(ierr);
+}
+
+/********************************************************************
+ * @brief run the optimizer; we search for an optimal
+ * regularization weight using a binary search; we reduce/lift the
+ * regularization parameter until we found a deformation map that
+ * is diffeomorphic and results in a map that is close to the bound
+ * on jacobian set by user
+ *******************************************************************/
+PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch2D() {
+    PetscErrorCode ierr = 0;
+    int maxsteps, level, rank, betaw_level;
+    bool stop, boundreached, betav_success, converged, stop_betaw, failed_prev_level, write2file;
+    std::ofstream logwriter;
+    std::stringstream ss;
+    std::string filename, msg;
+    ScalarType beta, betamin, betascale, dbetascale,
+                betastar, betahat, dbeta, dbetamin;
+    ScalarType betaw0, betaw, betawmin, betawscale, betawstar;
+    Vec x = NULL;
+
+    PetscFunctionBegin;
+
+    this->m_Opt->Enter(__func__);
+    
+    // velocity spectrum write to file
+    write2file = true;
+
+    ierr = Assert(this->m_Optimizer != NULL, "null pointer"); CHKERRQ(ierr);
+    ierr = Assert(this->m_RegProblem != NULL, "null pointer"); CHKERRQ(ierr);
+
+    MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+
+    // get parameters
+    betamin = this->m_Opt->GetBetaMinParaCont();
+    betawmin = this->m_Opt->m_ParaCont.betawmin;
+    betascale = this->m_Opt->m_ParaCont.betascale;
+    betawscale = 1e-01;
+    maxsteps = this->m_Opt->m_ParaCont.maxsteps;
+
+    ierr = Assert(betascale < 1.0 && betascale > 0.0, "scale for beta not in (0,1)"); CHKERRQ(ierr);
+    ierr = Assert(betamin > 0.0 && betamin < 1.0, "lower bound for beta in (0,1)"); CHKERRQ(ierr);
+    ierr = Assert(betawscale < 1.0 && betawscale > 0.0, "scale for beta not in (0,1)"); CHKERRQ(ierr);
+    ierr = Assert(betawmin > 0.0 && betawmin < 1.0, "lower bound for beta in (0,1)"); CHKERRQ(ierr);
+    
+    // initialize betaw
+    betaw0 = this->m_Opt->m_ParaCont.betaw0;
+    betaw = betaw0;
+    betawstar = betaw0;
+    betaw_level = 0;
+    stop_betaw = false;
+    // flag to check convergence of solver in the previous level of search
+    failed_prev_level = false;
+    this->m_Opt->m_RegNorm.beta[2] = betaw;
+    
+    // initialize parameters (can be user defined)
+    beta = this->m_Opt->m_ParaCont.beta0;
+    betastar = beta;
+    this->m_Opt->m_RegNorm.beta[0] = beta;
+    // flag to check if the jacobian bound is breached at any level in the binary search for betav
+    betav_success = false;
+
+    // set optimization problem
+    ierr = this->m_Optimizer->SetProblem(this->m_RegProblem); CHKERRQ(ierr);
+
+    // set initial guess for current level to zero i.e we start from scratch for the binary search for beta
+    ierr = this->m_Solution->SetValue(0.0); CHKERRQ(ierr);
+    ierr = this->m_Optimizer->SetInitialGuess(this->m_Solution); CHKERRQ(ierr);
+
+    // initialize registration problem (evaluate objective and gradient
+    // for zero velocity field)
+    ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
+    
+    if (this->m_Opt->m_Verbosity > 0) {
+        ierr = DbgMsg("starting coarse search for regularization weight betav (beta-div fixed)"); CHKERRQ(ierr);
+    }
+
+    stop = false; level = 0;
+    // reduce betav by one order of magnitude until
+    // we hit tolerance
+    while (level < maxsteps) {
+        this->m_Opt->m_RegNorm.beta[0] = beta;
+
+        ss << std::scientific << std::setw(3)
+            << "level " << level << " ( betav=" << beta
+            << "; betav*=" << betastar << "; beta-div=" << betaw << " )";
+        ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+
+        if (this->m_Opt->m_OptPara.fastsolve) {
+          ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
+        }
+
+        // set initial guess for current level as the solution
+        ierr = this->m_Optimizer->SetInitialGuess(this->m_Solution); CHKERRQ(ierr);
+
+        // run the optimization
+        ierr = this->m_Optimizer->Run(); CHKERRQ(ierr);
+
+        // if we did not converge, we do not want to decrease
+        // the regularization parameter
+        ierr = this->m_Optimizer->GetSolutionStatus(converged); CHKERRQ(ierr);
+        if (!converged && level > 0) break;
+
+        // get the solution
+        ierr = this->m_Optimizer->GetSolution(x); CHKERRQ(ierr);
+
+        // check high frequency spectrum
+        ierr = this->m_RegProblem->ComputeHighFrequencySpectrum(x, write2file); CHKERRQ(ierr);
+
+        // check bounds on jacobian
+        ierr = this->m_RegProblem->CheckBounds(x, stop); CHKERRQ(ierr);
+
+        // we have to make sure that the initial parameter was
+        // not too small
+        if (stop) {
+            if (level > 0) {
+                betav_success = true;
+                break;  ///< if bound reached go home
+            } else {
+                // we reached bound in first step -> increase beta
+                beta /= betascale;
+                level = -1;  ///< reset level to 0
+            }
+        } else {
+            // remember regularization parameter
+            betastar = beta;
+            // if we got here, the solution is valid
+            ierr = this->m_Solution->SetComponents(x); CHKERRQ(ierr);
+            // reduce beta
+            beta *= betascale;
+        }
+
+        // if regularization parameter is smaller than
+        // lower bound, let's stop this
+        if (beta < betamin) {
+            if (this->m_Opt->m_Verbosity > 0) {
+                ss << std::scientific
+                  << "regularization parameter smaller than lower bound (betav="
+                  << beta << " < " << betamin << "=betavmin)";
+                ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
+                ss.str(std::string()); ss.clear();
+            }
+            break;
+        }
+        ++level;
+        this->m_Opt->IncrementCounter(LEVEL, 1);
+    }  ///< coarse beta search
+
+    if (this->m_Opt->m_Verbosity > 0) {
+        ierr = DbgMsg("starting fine search for regularization weight"); CHKERRQ(ierr);
+    }
+
+    stop = false;  ///< reset search
+
+    // compute new trial beta
+    betahat = betascale*betastar;
+    dbeta = (betastar-betahat)/2.0;
+    beta = betastar-dbeta;
+    ++level;
+    this->m_Opt->IncrementCounter(LEVEL, 1);
+
+    // get scale for delta beta; this parameter determines how
+    // accurate we solve (how many digits) with respect to the
+    // order of magnitude of magnitude of the regularization
+    // parameter)
+    dbetascale = this->m_Opt->m_ParaCont.dbetascale;
+    msg = "scale for delta betav not in (0,1)";
+    ierr = Assert(dbetascale < 1.0 && dbetascale > 0.0, msg); CHKERRQ(ierr);
+    dbetamin = dbetascale*betastar;
+
+    while (!stop) {
+        // set regularization parameter
+        this->m_Opt->m_RegNorm.beta[0] = beta;
+
+        // display regularization parameter to user
+        ss << std::scientific << std::setw(3)
+            << "level " << level << " ( betav=" << beta
+            << "; betav*=" << betastar << "; beta-div=" << betaw << "; beta-div*=" << betawstar << " )";
+        ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+
+        if (this->m_Opt->m_OptPara.fastsolve) {
+            ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
+        }
+
+        // set initial guess for current level
+        ierr = this->m_Optimizer->SetInitialGuess(this->m_Solution); CHKERRQ(ierr);
+
+        // run the optimization
+        ierr = this->m_Optimizer->Run(); CHKERRQ(ierr);
+
+        // if we did not converge, beta is too small, also
+        ierr = this->m_Optimizer->GetSolutionStatus(converged); CHKERRQ(ierr);
+        if (converged) {
+            // get the solution
+            ierr = this->m_Optimizer->GetSolution(x); CHKERRQ(ierr);
+
+            // check high frequency spectrum
+            ierr = this->m_RegProblem->ComputeHighFrequencySpectrum(x, write2file); CHKERRQ(ierr);
+
+            // check bounds on jacobian
+            boundreached = false;
+            ierr = this->m_RegProblem->CheckBounds(x, boundreached); CHKERRQ(ierr);
+
+            // if bound is reached, the lower bound is now beta
+            // if not, beta is our new best estimate
+            if (boundreached) {
+                betahat = beta;
+                betav_success = true;
             } else {
                 betastar = beta;  // new best estimate
 
@@ -1178,10 +1494,100 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch() {
             }
         }
         ++level;
+        this->m_Opt->IncrementCounter(LEVEL, 1);
+    }
+
+    // grid search for betaw 
+    ierr = DbgMsg("Performing coarse grid search for betaw"); CHKERRQ(ierr);
+    betaw = betaw0;
+    betawstar = betaw0;
+    stop_betaw = false;
+    level = 0;
+
+    VecField *m_SolutionStar = nullptr;
+    if (m_SolutionStar == nullptr) {
+        try {m_SolutionStar = new VecField(this->m_Opt);}
+        catch (std::bad_alloc& err) {
+            ierr = reg::ThrowError(err); CHKERRQ(ierr);
+        }
+    }
+    ierr = m_SolutionStar->Copy(this->m_Solution); CHKERRQ(ierr);
+    
+    while(!stop_betaw && betaw >= betawmin) {
+      this->m_Opt->m_RegNorm.beta[2] = betaw;
+      // initialize betav to beta0 for each betaw search
+      beta = this->m_Opt->m_ParaCont.beta0;
+      this->m_Opt->m_RegNorm.beta[0] = beta;
+      ierr = this->m_Solution->SetValue(0.0); CHKERRQ(ierr);
+      ierr = this->m_Optimizer->SetInitialGuess(this->m_Solution); CHKERRQ(ierr);
+      ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
+
+      // parameter continuation in beta or betav for current betaw
+      while (beta > betastar) {
+        this->m_Opt->m_RegNorm.beta[0] = beta;
+        
+        // display message to user
+        ss << std::scientific << std::setw(3) << "level "
+          << level << " (betav=" << beta << "; betav*=" << betastar << "; betaw=" << betaw << "; betawstar=" << betawstar << ")";
+        ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+
+        // run the optimization
+        ierr = this->m_Optimizer->Run(true); CHKERRQ(ierr);
+        beta *= betascale;
+      }
+    
+      beta = betastar;
+      this->m_Opt->m_RegNorm.beta[0] = beta;
+
+      // display message to user
+      ss << std::scientific << std::setw(3) << "level "
+        << level << " (beta=" << beta << "; beta*=" << betastar << "; betaw=" << betaw << "; betawstar=" << betawstar << ")";
+      ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
+      ss.str(std::string()); ss.clear();
+
+      ierr = this->m_Optimizer->Run(); CHKERRQ(ierr);
+      ierr = this->m_Optimizer->GetSolutionStatus(converged); CHKERRQ(ierr);
+      ierr = this->m_Optimizer->GetSolution(x); CHKERRQ(ierr);
+      ierr = this->m_RegProblem->ComputeHighFrequencySpectrum(x, write2file); CHKERRQ(ierr);
+      boundreached = false;
+      ierr = this->m_RegProblem->CheckBounds(x, boundreached); CHKERRQ(ierr);
+
+      //ierr = this->m_Solution->SetComponents(x); CHKERRQ(ierr);
+
+      if (boundreached) { 
+        // if bound is breached for current betaw, compute previous betaw and return that as betawstar
+        betawstar = betaw/betawscale;
+        stop_betaw = true;
+      } else {
+        if (!converged) {
+          if (failed_prev_level) stop_betaw = true; 
+          failed_prev_level = true;
+        } else {
+          // we can continue reducing betaw further
+          betawstar = betaw;
+          // if we reached here solution is valid
+          ierr = m_SolutionStar->SetComponents(x); CHKERRQ(ierr);
+          failed_prev_level = false;
+        }
+        betaw *= betawscale;
+        level++;
+      } 
+    } // betaw search 
+
+    ierr = this->m_Solution->Copy(m_SolutionStar); CHKERRQ(ierr);
+    ierr = this->m_RegProblem->ComputeDetDefGrad(this->m_Solution); CHKERRQ(ierr);
+
+    if (m_SolutionStar != nullptr) {
+        delete m_SolutionStar;
+        m_SolutionStar = nullptr;
     }
 
     if (rank == 0) std::cout << std::string(this->m_Opt->m_LineLength, '-') << std::endl;
     ss << std::scientific << "estimated regularization parameter betav=" << betastar;
+    ierr = Msg(ss.str()); CHKERRQ(ierr);
+    ss.str(std::string()); ss.clear();
+    ss << std::scientific << "estimated regularization parameter beta-div=" << betawstar;
     ierr = Msg(ss.str()); CHKERRQ(ierr);
     if (rank == 0) std::cout << std::string(this->m_Opt->m_LineLength, '-') << std::endl;
     ss.str(std::string()); ss.clear();
@@ -1197,6 +1603,9 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch() {
             ss << std::scientific << "betav " << std::setw(3) << std::right << betastar;
             logwriter << ss.str() << std::endl;
             ss.str(std::string()); ss.clear();
+            ss << std::scientific << "beta-div " << std::setw(3) << std::right << betawstar;
+            logwriter << ss.str() << std::endl;
+            ss.str(std::string()); ss.clear();
         }
     }
 
@@ -1208,8 +1617,327 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch() {
     PetscFunctionReturn(ierr);
 }
 
+/********************************************************************
+ * @brief run the optimizer; we search for an optimal
+ * regularization weight using a binary search; we reduce/lift the
+ * regularization parameter until we found a deformation map that
+ * is diffeomorphic and results in a map that is close to the bound
+ * on jacobian set by user
+ *******************************************************************/
+PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearch2Dv2() {
+    PetscErrorCode ierr = 0;
+    int maxsteps, level, rank, betaw_level;
+    bool stop, boundreached, betav_success, converged, stop_betaw, failed_prev_level, write2file;
+    std::ofstream logwriter;
+    std::stringstream ss;
+    std::string filename, msg;
+    ScalarType beta, betamin, betascale, dbetascale,
+                betastar, betahat, dbeta, dbetamin;
+    ScalarType betaw0, betaw, betawmin, betawscale, betawstar;
+    Vec x = NULL;
+    VecField* m_SolutionStar = NULL;
+
+    PetscFunctionBegin;
+
+    this->m_Opt->Enter(__func__);
+    
+    // write velocity spectrum info to file
+    write2file = true; 
+
+    ierr = Assert(this->m_Optimizer != NULL, "null pointer"); CHKERRQ(ierr);
+    ierr = Assert(this->m_RegProblem != NULL, "null pointer"); CHKERRQ(ierr);
+
+    MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+
+    ierr = AllocateOnce(m_SolutionStar, this->m_Opt); CHKERRQ(ierr);
+
+    // get parameters
+    betamin = this->m_Opt->GetBetaMinParaCont();
+    betawmin = this->m_Opt->m_ParaCont.betawmin;
+    betascale = this->m_Opt->m_ParaCont.betascale;
+    betawscale = 1e-1;
+    maxsteps = this->m_Opt->m_ParaCont.maxsteps;
+
+    ierr = Assert(betascale < 1.0 && betascale > 0.0, "scale for beta not in (0,1)"); CHKERRQ(ierr);
+    ierr = Assert(betamin > 0.0 && betamin < 1.0, "lower bound for beta in (0,1)"); CHKERRQ(ierr);
+    ierr = Assert(betawscale < 1.0 && betawscale > 0.0, "scale for beta not in (0,1)"); CHKERRQ(ierr);
+    ierr = Assert(betawmin > 0.0 && betawmin < 1.0, "lower bound for beta in (0,1)"); CHKERRQ(ierr);
+    
+    // initialize betaw
+    betaw0 = this->m_Opt->m_ParaCont.betaw0;
+    betaw = betaw0;
+    betawstar = betaw0;
+    betaw_level = 0;
+    // flag to check convergence of solver in the previous level of search
+    failed_prev_level = false;
+    this->m_Opt->m_RegNorm.beta[2] = betaw;
+    
+    // initialize parameters (can be user defined)
+    beta = this->m_Opt->m_ParaCont.beta0;
+    betastar = beta;
+    this->m_Opt->m_RegNorm.beta[0] = beta;
+    // flag to check if the jacobian bound is breached at any level in the binary search for betav
+    betav_success = false;
+
+    // set optimization problem
+    ierr = this->m_Optimizer->SetProblem(this->m_RegProblem); CHKERRQ(ierr);
+
+    // set initial guess for current level to zero i.e we start from scratch for the binary search for beta
+    ierr = this->m_Solution->SetValue(0.0); CHKERRQ(ierr);
+    ierr = this->m_Optimizer->SetInitialGuess(this->m_Solution); CHKERRQ(ierr);
+
+    // initialize registration problem (evaluate objective and gradient
+    // for zero velocity field)
+    ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
+    
+    if (this->m_Opt->m_Verbosity > 0) {
+        ierr = DbgMsg("starting coarse search for regularization weight betav (beta-div fixed)"); CHKERRQ(ierr);
+    }
+
+    stop = false; level = 0;
+    // reduce betav by one order of magnitude until
+    // we hit tolerance
+    while (level < maxsteps) {
+        this->m_Opt->m_RegNorm.beta[0] = beta;
+
+        ss << std::scientific << std::setw(3)
+            << "level " << level << " ( betav=" << beta
+            << "; betav*=" << betastar << "; beta-div=" << betaw << " )";
+        ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+
+        if (this->m_Opt->m_OptPara.fastsolve) {
+          ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
+        }
+
+        // set initial guess for current level as the solution
+        ierr = this->m_Optimizer->SetInitialGuess(this->m_Solution); CHKERRQ(ierr);
+
+        // run the optimization
+        ierr = this->m_Optimizer->Run(); CHKERRQ(ierr);
+
+        // if we did not converge, we do not want to decrease
+        // the regularization parameter
+        ierr = this->m_Optimizer->GetSolutionStatus(converged); CHKERRQ(ierr);
+        if (!converged && level > 0) break;
+
+        // get the solution
+        ierr = this->m_Optimizer->GetSolution(x); CHKERRQ(ierr);
+
+        // check high frequency spectrum
+        ierr = this->m_RegProblem->ComputeHighFrequencySpectrum(x, write2file); CHKERRQ(ierr);
+
+        // check bounds on jacobian
+        ierr = this->m_RegProblem->CheckBounds(x, stop); CHKERRQ(ierr);
+
+        // we have to make sure that the initial parameter was
+        // not too small
+        if (stop) {
+            if (level > 0) {
+                betav_success = true;
+                break;  ///< if bound reached go home
+            } else {
+                // we reached bound in first step -> increase beta
+                beta /= betascale;
+                level = -1;  ///< reset level to 0
+            }
+        } else {
+            // remember regularization parameter
+            betastar = beta;
+            // if we got here, the solution is valid
+            ierr = this->m_Solution->SetComponents(x); CHKERRQ(ierr);
+            ierr = m_SolutionStar->Copy(this->m_Solution); CHKERRQ(ierr);
+            // reduce beta
+            beta *= betascale;
+        }
+
+        // if regularization parameter is smaller than
+        // lower bound, let's stop this
+        if (beta < betamin) {
+            if (this->m_Opt->m_Verbosity > 0) {
+                ss << std::scientific
+                  << "regularization parameter smaller than lower bound (betav="
+                  << beta << " < " << betamin << "=betavmin)";
+                ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
+                ss.str(std::string()); ss.clear();
+            }
+            break;
+        }
+        ++level;
+        this->m_Opt->IncrementCounter(LEVEL, 1);
+    }  ///< coarse beta search
+
+    if (this->m_Opt->m_Verbosity > 0) {
+        ierr = DbgMsg("starting fine search for regularization weight"); CHKERRQ(ierr);
+    }
+
+    stop = false;  ///< reset search
+
+    // compute new trial beta
+    betahat = betascale*betastar;
+    dbeta = (betastar-betahat)/2.0;
+    beta = betastar-dbeta;
+    ++level;
+    this->m_Opt->IncrementCounter(LEVEL, 1);
+
+    // get scale for delta beta; this parameter determines how
+    // accurate we solve (how many digits) with respect to the
+    // order of magnitude of magnitude of the regularization
+    // parameter)
+    dbetascale = this->m_Opt->m_ParaCont.dbetascale;
+    msg = "scale for delta betav not in (0,1)";
+    ierr = Assert(dbetascale < 1.0 && dbetascale > 0.0, msg); CHKERRQ(ierr);
+    dbetamin = dbetascale*betastar;
+
+    while (!stop) {
+        // set regularization parameter
+        this->m_Opt->m_RegNorm.beta[0] = beta;
+
+        // display regularization parameter to user
+        ss << std::scientific << std::setw(3)
+            << "level " << level << " ( betav=" << beta
+            << "; betav*=" << betastar << "; beta-div=" << betaw << " )";
+        ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+
+        if (this->m_Opt->m_OptPara.fastsolve) {
+            ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
+        }
+
+        // set initial guess for current level
+        ierr = this->m_Optimizer->SetInitialGuess(this->m_Solution); CHKERRQ(ierr);
+
+        // run the optimization
+        ierr = this->m_Optimizer->Run(); CHKERRQ(ierr);
+
+        // if we did not converge, beta is too small, also
+        ierr = this->m_Optimizer->GetSolutionStatus(converged); CHKERRQ(ierr);
+        if (converged) {
+            // get the solution
+            ierr = this->m_Optimizer->GetSolution(x); CHKERRQ(ierr);
+
+            // check high frequency spectrum
+            ierr = this->m_RegProblem->ComputeHighFrequencySpectrum(x, write2file); CHKERRQ(ierr);
+
+            // check bounds on jacobian
+            boundreached = false;
+            ierr = this->m_RegProblem->CheckBounds(x, boundreached); CHKERRQ(ierr);
+
+            // if bound is reached, the lower bound is now beta
+            // if not, beta is our new best estimate
+            if (boundreached) {
+                betahat = beta;
+                betav_success = true;
+            } else {
+                betastar = beta;  // new best estimate
+
+                // if we got here, the solution is valid
+                ierr = this->m_Solution->SetComponents(x); CHKERRQ(ierr);
+                ierr = m_SolutionStar->Copy(this->m_Solution); CHKERRQ(ierr);
+            }
+        } else {
+            ierr = WrngMsg("solver did not converge"); CHKERRQ(ierr);
+            betahat = beta;
+        }
+
+        // increase or reduce beta
+        dbeta = (betastar - betahat)/2.0;
+        beta = betastar - dbeta;
+        if (fabs(dbeta) < dbetamin) {
+            stop = true;
+            if (this->m_Opt->m_Verbosity > 0) {
+                ss  << std::setw(3) << "update for beta too small ( dbeta="
+                    << fabs(dbeta) << " < " << dbetamin << "=dbetamin )";
+                ierr = DbgMsg(ss.str());
+                ss.str(std::string()); ss.clear();
+            }
+        }
+        ++level;
+        this->m_Opt->IncrementCounter(LEVEL, 1);
+    }
+
+    // grid search for betaw 
+    ierr = DbgMsg("Performing coarse grid search for betaw"); CHKERRQ(ierr);
+    betawstar = betaw;
+    betaw *= betascale;
+    stop_betaw = false;
+    this->m_Opt->m_RegNorm.beta[0] = betastar;
+
+    while(!stop_betaw && betaw >= betawmin) {
+      this->m_Opt->m_RegNorm.beta[2] = betaw;
+      
+      // display message to user
+      ss << std::scientific << std::setw(3) << "level "
+        << level << " (beta*=" << betastar << "; betaw=" << betaw << "; betaw*=" << betawstar << ")";
+      ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
+      ss.str(std::string()); ss.clear();
+      
+      ierr = this->m_Optimizer->SetInitialGuess(this->m_Solution); CHKERRQ(ierr);
+      ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
 
 
+      ierr = this->m_Optimizer->Run(); CHKERRQ(ierr);
+      ierr = this->m_Optimizer->GetSolutionStatus(converged); CHKERRQ(ierr);
+      ierr = this->m_Optimizer->GetSolution(x); CHKERRQ(ierr);
+      ierr = this->m_RegProblem->ComputeHighFrequencySpectrum(x, write2file); CHKERRQ(ierr);
+      boundreached = false;
+      ierr = this->m_RegProblem->CheckBounds(x, boundreached); CHKERRQ(ierr);
+
+      if (boundreached) { 
+        // if bound is breached for current betaw, compute previous betaw and return that as betawstar
+        betawstar = betaw/betawscale;
+        stop_betaw = true;
+      } else {
+        if (!converged) {
+          if (failed_prev_level) stop_betaw = true; 
+          failed_prev_level = true;
+        } else {
+          // we can continue reducing betaw further
+          betawstar = betaw;
+          // if we reached here solution is valid
+          ierr = this->m_Solution->SetComponents(x); CHKERRQ(ierr);
+          ierr = m_SolutionStar->Copy(this->m_Solution); CHKERRQ(ierr);
+          failed_prev_level = false;
+        }
+        betaw *= betawscale;
+        level++;
+      } 
+    } // betaw search 
+
+    if (rank == 0) std::cout << std::string(this->m_Opt->m_LineLength, '-') << std::endl;
+    ss << std::scientific << "estimated regularization parameter betav=" << betastar;
+    ierr = Msg(ss.str()); CHKERRQ(ierr);
+    ss.str(std::string()); ss.clear();
+    ss << std::scientific << "estimated regularization parameter beta-div=" << betawstar;
+    ierr = Msg(ss.str()); CHKERRQ(ierr);
+    if (rank == 0) std::cout << std::string(this->m_Opt->m_LineLength, '-') << std::endl;
+    ss.str(std::string()); ss.clear();
+
+    // if output folder is set
+    if (!this->m_Opt->m_FileNames.xfolder.empty()) {
+        if (rank == 0) {
+            filename = this->m_Opt->m_FileNames.xfolder;
+            filename += "parameter-continuation-estimated-beta.log";
+            // create output file or append to output file
+            logwriter.open(filename.c_str(), std::ofstream::out | std::ofstream::app);
+            ierr = Assert(logwriter.is_open(), "could not open file for writing"); CHKERRQ(ierr);
+            ss << std::scientific << "betav " << std::setw(3) << std::right << betastar;
+            logwriter << ss.str() << std::endl;
+            ss.str(std::string()); ss.clear();
+            ss << std::scientific << "beta-div " << std::setw(3) << std::right << betawstar;
+            logwriter << ss.str() << std::endl;
+            ss.str(std::string()); ss.clear();
+        }
+    }
+    // wrap up
+    ierr = this->m_RegProblem->ComputeDetDefGrad(m_SolutionStar); CHKERRQ(ierr);
+    ierr = this->m_RegProblem->Finalize(m_SolutionStar); CHKERRQ(ierr);
+    ierr = Free(m_SolutionStar); CHKERRQ(ierr);
+
+    this->m_Opt->Exit(__func__);
+
+    PetscFunctionReturn(ierr);
+}
 
 /********************************************************************
  * @brief we solves the optimization problem by simply reducing
@@ -1224,14 +1952,19 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContReductSearch() {
     std::stringstream ss;
     ScalarType beta, betamin, betastar, betascale;
     Vec x = NULL;
-    int maxsteps, rank, level;
-    bool stop;
+    VecField* m_SolutionStar = NULL;
+    int maxsteps, rank, level, nincrease = 0;
+    bool stop, converged;
+    bool found = false, foundconverged = false;  ///< m_SolutionStar is within the bound; its solve converged
 
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
 
     MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+
+    // Tao writes every solution into m_Solution, so the last solution within the bound is kept here
+    ierr = AllocateOnce(m_SolutionStar, this->m_Opt); CHKERRQ(ierr);
 
     // get parameters
     betamin = this->m_Opt->GetBetaMinParaCont();
@@ -1264,7 +1997,7 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContReductSearch() {
     while (level < maxsteps) {
         // set regularization weight
         this->m_Opt->m_RegNorm.beta[0] = beta;
-
+        
         // display message to user
         ss << std::scientific << std::setw(3) << "level " << level << " (beta=" << beta << ")";
         ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
@@ -1276,6 +2009,10 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContReductSearch() {
         // run the optimization
         ierr = this->m_Optimizer->Run(); CHKERRQ(ierr);
 
+        // if we did not converge, we do not reduce beta further
+        ierr = this->m_Optimizer->GetSolutionStatus(converged); CHKERRQ(ierr);
+        if (!converged && found) break;
+
         // get the solution
         ierr = this->m_Optimizer->GetSolution(x); CHKERRQ(ierr);
 
@@ -1283,13 +2020,24 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContReductSearch() {
         stop = false;
         ierr = this->m_RegProblem->CheckBounds(x, stop); CHKERRQ(ierr);
 
-        if (stop) break; // if bound reached go home
+        if (stop) {
+            if (found) break; // if bound reached go home (with the last solution within the bound)
+
+            // the bound is reached for the initial beta -> increase beta (at most
+            // maxsteps times: the bound may not be attainable, e.g., if it is close to 1)
+            if (++nincrease > maxsteps) break;
+            beta /= betascale;
+            continue;
+        }
 
         // remember best estimate
         betastar = beta;
+        found = true;
+        foundconverged = converged;
 
         // if we got here, the solution is valid
         ierr = this->m_Solution->SetComponents(x); CHKERRQ(ierr);
+        ierr = m_SolutionStar->Copy(this->m_Solution); CHKERRQ(ierr);
 
         beta *= betascale; // reduce beta
 
@@ -1305,14 +2053,31 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContReductSearch() {
             break;
         }
         ++level;
+        this->m_Opt->IncrementCounter(LEVEL, 1);
     }  ///< parameter reduction
+
+    if (!found) {
+        // the bound was reached for every beta tried: return the last solution
+        // (claire exits with code 3)
+        ierr = WrngMsg("det(grad(y)) is outside the bound (--jacobian-bound) for every beta tried"); CHKERRQ(ierr);
+        betastar = beta;
+        ierr = m_SolutionStar->Copy(this->m_Solution); CHKERRQ(ierr);
+    }
 
     ss << std::scientific << "estimated regularization parameter betav=" << betastar;
     ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
     ss.str(std::string()); ss.clear();
 
+    // report the returned solution, not the last trial: its beta, its det(grad(y))
+    // (printed at the end), and whether its solve converged (exit code 3 if not)
+    this->m_Opt->m_RegNorm.beta[0] = betastar;
+    ierr = this->m_Solution->Copy(m_SolutionStar); CHKERRQ(ierr);
+    ierr = this->m_RegProblem->ComputeDetDefGrad(m_SolutionStar); CHKERRQ(ierr);
+    this->m_RegProblem->Converged(found && foundconverged);
+
     // wrap up
-    ierr = this->m_RegProblem->Finalize(this->m_Solution); CHKERRQ(ierr);
+    ierr = this->m_RegProblem->Finalize(m_SolutionStar); CHKERRQ(ierr);
+    ierr = Free(m_SolutionStar); CHKERRQ(ierr);
 
     this->m_Opt->Exit(__func__);
 
@@ -1358,6 +2123,13 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContReduction() {
     this->m_Opt->m_RegNorm.beta[0] = beta;
     //ierr = this->m_RegProblem->InitializeOptimization(this->m_Solution); CHKERRQ(ierr);
     ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
+    
+    IntType ksp_maxit = this->m_Opt->m_KrylovMethod.maxiter;
+    PrecondMeth ksp_pc    = this->m_Opt->m_KrylovMethod.pctype;
+    if (this->m_Opt->m_KrylovMethod.premaxiter > 0)
+      this->m_Opt->m_KrylovMethod.maxiter = this->m_Opt->m_KrylovMethod.premaxiter;
+      //this->m_Opt->m_KrylovMethod.maxiter = this->m_Opt->m_KrylovMethod.premaxiter;
+    //this->m_Opt->m_KrylovMethod.pctype = INVREG;
 
     while (beta > betastar) {
         // set regularization weight
@@ -1373,11 +2145,16 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContReduction() {
         ierr = this->m_Optimizer->Run(true); CHKERRQ(ierr);
 
         // reduce by one order of magnitude
-        beta /= static_cast<ScalarType>(10); // reduce beta
+        beta *= 1e-1; // reduce beta
         ++level;
+        this->m_Opt->IncrementCounter(LEVEL, 1);
     } // parameter reduction
 
     beta = betastar;
+    
+    this->m_Opt->m_KrylovMethod.maxiter = ksp_maxit;
+    //this->m_Opt->m_KrylovMethod.maxiter = ksp_maxit;
+    this->m_Opt->m_KrylovMethod.pctype = ksp_pc;
 
     // set regularization weight
     this->m_Opt->m_RegNorm.beta[0] = beta;
@@ -1395,7 +2172,7 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContReduction() {
     // get the solution
     ierr = this->m_Optimizer->GetSolution(x); CHKERRQ(ierr);
     ierr = this->m_Solution->SetComponents(x); CHKERRQ(ierr);
-
+    
     // wrap up
     ierr = this->m_RegProblem->Finalize(this->m_Solution); CHKERRQ(ierr);
 
@@ -1404,6 +2181,115 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContReduction() {
     PetscFunctionReturn(ierr);
 }
 
+
+/********************************************************************
+ * @brief we solves the optimization problem by simply reducing
+ * the regularization parameter until we have reached the
+ * target regularization weight set by the user
+ *******************************************************************/
+PetscErrorCode CLAIREInterface::RunSolverRegParaContReduction2D() {
+    PetscErrorCode ierr = 0;
+    int level, rank;
+    std::stringstream ss;
+    ScalarType beta, betastar, betaw, betawstar;
+    Vec x;
+
+    PetscFunctionBegin;
+
+    this->m_Opt->Enter(__func__);
+
+    MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+
+    // get target regularization weight
+    betastar = this->m_Opt->m_ParaCont.targetbeta;
+    betawstar = this->m_Opt->m_ParaCont.targetbetaw;
+    ierr = Assert(betastar > 0.0 && betastar < 1.0, "target beta not in (0,1)"); CHKERRQ(ierr);
+    ierr = Assert(betawstar > 0.0 && betawstar < 1.0, "target betaw not in (0,1)"); CHKERRQ(ierr);
+
+    // set optimization problem
+    ierr = this->m_Optimizer->SetProblem(this->m_RegProblem); CHKERRQ(ierr);
+
+    // set initial guess for current level
+    ierr = this->m_Optimizer->SetInitialGuess(this->m_Solution); CHKERRQ(ierr);
+
+    // reduce regularization parameter
+    level = 0; 
+    beta = this->m_Opt->m_ParaCont.beta0;
+    betaw = this->m_Opt->m_ParaCont.betaw0;
+   
+    // initialize registration problem (evaluate objective and gradient
+    // for zero velocity field)
+    this->m_Opt->m_RegNorm.beta[0] = beta;
+    this->m_Opt->m_RegNorm.beta[2] = betaw;
+    //ierr = this->m_RegProblem->InitializeOptimization(this->m_Solution); CHKERRQ(ierr);
+    ierr = this->m_RegProblem->InitializeOptimization(); CHKERRQ(ierr);
+    
+    IntType ksp_maxit = this->m_Opt->m_KrylovMethod.maxiter;
+    PrecondMeth ksp_pc    = this->m_Opt->m_KrylovMethod.pctype;
+    if (this->m_Opt->m_KrylovMethod.premaxiter > 0)
+      this->m_Opt->m_KrylovMethod.maxiter = this->m_Opt->m_KrylovMethod.premaxiter;
+  
+    // first continuation in beta(v) keeping betaw fixed 
+    while (beta > betastar) {
+        // set regularization weight
+        this->m_Opt->m_RegNorm.beta[0] = beta;
+
+        // display message to user
+        ss << std::scientific << std::setw(3) << "level "
+           << level << " (beta=" << beta << "; beta*=" << betastar << "; betaw=" << betaw << "; betaw*=" << betawstar << " )";
+        ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+        
+        // run the optimization (TODO: make the fast solve modular)
+        ierr = this->m_Optimizer->Run(true); CHKERRQ(ierr);
+
+        // reduce by one order of magnitude
+        beta *= 1e-01; // reduce beta
+        ++level;
+        this->m_Opt->IncrementCounter(LEVEL, 1);
+    } // parameter reduction
+     
+    beta = betastar;
+    this->m_Opt->m_RegNorm.beta[0] = beta;
+    
+
+    while (betaw > betawstar) {
+      this->m_Opt->m_RegNorm.beta[2] = betaw;
+      // display level message
+      ss << std::scientific << std::setw(3) << "level "
+          << level << " (beta=" << beta << "; beta*=" << betastar << "; betaw=" << betaw << "; betaw*=" << betawstar << " )";
+      ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
+      ss.str(std::string()); ss.clear();
+
+      ierr = this->m_Optimizer->Run(true); CHKERRQ(ierr);
+
+      // reduce by one order of magnitude
+      betaw *= 1e-1; // reduce beta
+      ++level;
+      this->m_Opt->IncrementCounter(LEVEL, 1);
+    }
+    betaw = betawstar;
+    this->m_Opt->m_RegNorm.beta[2] = betaw;
+    // display level message
+    ss << std::scientific << std::setw(3) << "level "
+        << level << " (beta=" << beta << "; beta*=" << betastar << "; betaw=" << betaw << "; betaw*=" << betawstar << " )";
+    ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
+    ss.str(std::string()); ss.clear();
+    this->m_Opt->m_KrylovMethod.maxiter = ksp_maxit;
+    this->m_Opt->m_KrylovMethod.pctype = ksp_pc;
+    ierr = this->m_Optimizer->Run(); CHKERRQ(ierr);
+
+    // get the solution
+    ierr = this->m_Optimizer->GetSolution(x); CHKERRQ(ierr);
+    ierr = this->m_Solution->SetComponents(x); CHKERRQ(ierr);
+  
+    // wrap up
+    ierr = this->m_RegProblem->Finalize(this->m_Solution); CHKERRQ(ierr);
+
+    this->m_Opt->Exit(__func__);
+
+    PetscFunctionReturn(ierr);
+}
 
 
 
@@ -1512,6 +2398,7 @@ PetscErrorCode CLAIREInterface::RunSolverScaleCont() {
             ss.str(std::string()); ss.clear();
         }
         ++level;  // increment counter
+        this->m_Opt->IncrementCounter(LEVEL, 1);
     }
 
     // get the solution
@@ -1612,7 +2499,7 @@ PetscErrorCode CLAIREInterface::RunSolverGridCont() {
     ierr = this->m_Opt->GetSizes(nx, nl, ng); CHKERRQ(ierr);
 
     // TODO: allow for warm start
-    try {v = new VecField(nl, ng);}
+    try {v = new VecField(this->m_Opt, nl, ng);}
     catch (std::bad_alloc&) {
         ierr = reg::ThrowError("allocation failed"); CHKERRQ(ierr);
     }
@@ -1743,6 +2630,7 @@ PetscErrorCode CLAIREInterface::RunSolverGridCont() {
             ss.str(std::string()); ss.clear();
         }
         ++level;  // increment level
+        this->m_Opt->IncrementCounter(LEVEL, 1);
 
         if (level < nlevels) {
             ierr = this->ProlongVelocityField(v, level); CHKERRQ(ierr);
@@ -1801,7 +2689,7 @@ PetscErrorCode CLAIREInterface::ProlongVelocityField(VecField*& v, int level) {
     ierr = this->m_Opt->GetSizes(nx_f, nl, ng); CHKERRQ(ierr);
 
     // allocate container for velocity field
-    try {v_f = new reg::VecField(nl, ng);}
+    try {v_f = new reg::VecField(this->m_Opt, nl, ng);}
     catch (std::bad_alloc&) {
         ierr = reg::ThrowError("allocation failed"); CHKERRQ(ierr);
     }
@@ -1811,7 +2699,7 @@ PetscErrorCode CLAIREInterface::ProlongVelocityField(VecField*& v, int level) {
 
     // allocate container for velocity field
     if (v != NULL) {delete v; v = NULL;}
-    try {v = new reg::VecField(nl, ng);}
+    try {v = new reg::VecField(this->m_Opt, nl, ng);}
     catch (std::bad_alloc&) {
         ierr = reg::ThrowError("allocation failed"); CHKERRQ(ierr);
     }

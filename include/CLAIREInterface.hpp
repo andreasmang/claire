@@ -90,9 +90,12 @@ class CLAIREInterface {
     PetscErrorCode RunSolverGridCont();
     PetscErrorCode RunSolverScaleCont();
     PetscErrorCode RunSolverRegParaCont();
-    PetscErrorCode RunSolverRegParaContBinarySearch();
+    PetscErrorCode RunSolverRegParaContBinarySearch(); // binary search only for \beta_v for a fixed \beta_w
+    PetscErrorCode RunSolverRegParaContBinarySearch2D(); // reduction search for \beta_w in the outer loop and binary search for \beta_v in the inner loop (both searches guided by jacobian bounds)
+    PetscErrorCode RunSolverRegParaContBinarySearch2Dv2(); // reduction search for \beta_w in the outer loop and binary search for \beta_v in the inner loop (both searches guided by jacobian bounds)
     PetscErrorCode RunSolverRegParaContReductSearch();
     PetscErrorCode RunSolverRegParaContReduction();
+    PetscErrorCode RunSolverRegParaContReduction2D();
 
     PetscErrorCode ProlongVelocityField(VecField*&, int);
 

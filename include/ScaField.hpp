@@ -56,6 +56,7 @@ class ScaField {
     PetscErrorCode Copy(Vec);
     PetscErrorCode Copy(ScaField*);
     PetscErrorCode CopyFrame(IntType);
+    PetscErrorCode CopyFrameFrom(IntType, ScaField*);
     
     size_t GetSize() const;
     

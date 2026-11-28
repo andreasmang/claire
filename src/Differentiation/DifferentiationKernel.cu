@@ -136,6 +136,32 @@ PetscErrorCode DifferentiationKernel::TrilaplacianFunctional(ScalarType b0, Scal
   PetscFunctionReturn(ierr);
 }
 
+PetscErrorCode DifferentiationKernel::ScaInverseLaplacian(bool usesqrt, ScalarType b0, ScalarType b1) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+  
+  if (usesqrt) {
+    if (b1 == 0.0) {
+      ierr = SpectralKernelCallGPU<InverseNLaplacianSqrtKernel<1> >(nstart, nx, nl,
+        pXHat[0], scale, b0); CHKERRQ(ierr);
+    } else {
+      ierr = SpectralKernelCallGPU<RelaxedInverseNLaplacianSqrtKernel<1> >(nstart, nx, nl, 
+        pXHat[0], pXHat[1], pXHat[2],
+        scale, b0, b1); CHKERRQ(ierr);
+    }
+  } else {
+    if (b1 == 0.0) {
+      ierr = SpectralKernelCallGPU<InverseNLaplacianKernel<1> >(nstart, nx, nl, 
+        pXHat[0], scale, b0); CHKERRQ(ierr);
+    } else {
+      ierr = SpectralKernelCallGPU<RelaxedInverseNLaplacianKernel<1> >(nstart, nx, nl, 
+        pXHat[0], scale, b0, b1); CHKERRQ(ierr);
+    }
+  }
+
+  PetscFunctionReturn(ierr);
+}
+
 PetscErrorCode DifferentiationKernel::InverseLaplacian(bool usesqrt, ScalarType b0, ScalarType b1) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
@@ -203,7 +229,7 @@ PetscErrorCode DifferentiationKernel::InverseTrilaplacian(bool usesqrt, ScalarTy
     if (b1 == 0.0) {
       ierr = SpectralKernelCallGPU<InverseNLaplacianSqrtKernel<3> >(nstart, nx, nl,
         pXHat[0], pXHat[1], pXHat[2],
-        scale, sqrt(b0)); CHKERRQ(ierr);
+        scale, b0); CHKERRQ(ierr);
     } else {
       ierr = SpectralKernelCallGPU<RelaxedInverseNLaplacianSqrtKernel<3> >(nstart, nx, nl, 
         pXHat[0], pXHat[1], pXHat[2],
@@ -234,17 +260,31 @@ PetscErrorCode DifferentiationKernel::Leray(ScalarType b0, ScalarType b1) {
 
   PetscFunctionReturn(ierr);
 }
+PetscErrorCode DifferentiationKernel::LerayLap(ScalarType b0, ScalarType b1) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+  
+  ierr = SpectralKernelCallGPU<LerayKernel>(nstart, nx, nl, pXHat[0], scale, b0, b1); CHKERRQ(ierr);
 
-PetscErrorCode DifferentiationKernel::InvRegLeray(ScalarType b0, ScalarType b1, ScalarType b2) {
+  PetscFunctionReturn(ierr);
+}
+
+PetscErrorCode DifferentiationKernel::InvRegLeray(ScalarType b0, ScalarType b1, ScalarType b2, bool sqrt) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
   
   ierr = SpectralKernelCallGPU<LerayKernel>(nstart, nx, nl, 
     pXHat[0], pXHat[1], pXHat[2], 
     scale, b0, b1); CHKERRQ(ierr);
-  ierr = SpectralKernelCallGPU<InverseNLaplacianKernel<1> >(nstart, nx, nl, 
+  if (sqrt) {
+    ierr = SpectralKernelCallGPU<InverseNLaplacianSqrtKernel<1> >(nstart, nx, nl, 
     pXHat[0], pXHat[1], pXHat[2], 
     1., b2); CHKERRQ(ierr);
+  } else {
+    ierr = SpectralKernelCallGPU<InverseNLaplacianKernel<1> >(nstart, nx, nl, 
+      pXHat[0], pXHat[1], pXHat[2], 
+      1., b2); CHKERRQ(ierr);
+  }
 
   PetscFunctionReturn(ierr);
 }
@@ -274,6 +314,15 @@ PetscErrorCode DifferentiationKernel::Divergence() {
   
   ierr = SpectralKernelCallGPU<DivergenceKernel>(nstart, nx, nl, 
     pXHat[0], pXHat[1], pXHat[2], scale); CHKERRQ(ierr);
+
+  PetscFunctionReturn(ierr);
+}
+PetscErrorCode DifferentiationKernel::DivergenceX1() {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+  
+  ierr = SpectralKernelCallGPU<DivergenceKernel>(nstart, nx, nl, 
+    pXHat[0], scale); CHKERRQ(ierr);
 
   PetscFunctionReturn(ierr);
 }

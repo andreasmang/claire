@@ -105,9 +105,7 @@ PetscErrorCode Preconditioner::Initialize() {
     this->m_CoarseGrid->m_WorkScaField1 = NULL;         ///< temporary scalar field (coarse level)
     this->m_CoarseGrid->m_WorkScaField2 = NULL;         ///< temporary scalar field (coarse level)
     this->m_CoarseGrid->setupdone = false;
-    
-    this->m_GradState = nullptr;
-    
+        
     this->firstrun = true;
 
     PetscFunctionReturn(ierr);
@@ -220,8 +218,6 @@ PetscErrorCode Preconditioner::ClearMemory() {
         this->m_RandomNumGen = NULL;
     }
     
-    ierr = Free(this->m_GradState); CHKERRQ(ierr);
-
     delete this->m_CoarseGrid;
 
     PetscFunctionReturn(ierr);
@@ -311,6 +307,11 @@ PetscErrorCode Preconditioner::Reset() {
             break;
         }
         case H0MG:
+        {
+            // no need to do anything
+            break;
+        }
+        case SYMMG:
         {
             // no need to do anything
             break;
@@ -578,21 +579,39 @@ PetscErrorCode Preconditioner::MatVec(Vec Px, Vec x) {
         }
         case H0:
         {
-            //if (this->m_Opt->m_RegNorm.beta[0] > 5e-1) {
-            //  ierr = this->ApplySpectralPrecond(Px, x); CHKERRQ(ierr);
-            //} else {
+            if (this->m_Opt->m_RegNorm.beta[0] > 5e-1) {
+              ierr = this->ApplySpectralPrecond(Px, x); CHKERRQ(ierr);
+            } else {
               ierr = this->ApplyH0Precond(Px, x, false); CHKERRQ(ierr);
-            //}
+            }
             break;
         }
         case H0MG:
         {
-            //if (this->m_Opt->m_RegNorm.beta[0] > 5e-1) {
-            //  ierr = this->ApplySpectralPrecond(Px, x); CHKERRQ(ierr);
-            //} else {
+            if (this->m_Opt->m_RegNorm.beta[0] > 5e-1) {
+              ierr = this->ApplySpectralPrecond(Px, x); CHKERRQ(ierr);
+            } else {
               ierr = this->ApplyH0Precond(Px, x, true); CHKERRQ(ierr);
-            //}
+            }
             break;
+        }
+        case SYMMG:
+        {
+          // start timer
+          ierr = this->m_Opt->StartTimer(PMVEXEC); CHKERRQ(ierr);
+
+          // apply inverse regularization operator
+          ZeitGeist_define(PC_SYMMG);
+          ZeitGeist_tick(PC_SYMMG);
+          ierr = this->m_OptimizationProblem->SymTwoLevelHessMatVec(Px, x); CHKERRQ(ierr);
+          ZeitGeist_tock(PC_SYMMG);
+
+          // stop timer
+          ierr = this->m_Opt->StopTimer(PMVEXEC); CHKERRQ(ierr);
+
+          // increment counter
+          this->m_Opt->IncrementCounter(PCMATVEC);
+          break;
         }
         default:
         {
@@ -774,11 +793,8 @@ PetscErrorCode Preconditioner::ApplyH0Precond(Vec precx, Vec x, bool twolevel) {
     // start timer
     ierr = this->m_Opt->StartTimer(PMVEXEC); CHKERRQ(ierr);
     
-
-    ierr = AllocateOnce(this->m_GradState, this->m_Opt); CHKERRQ(ierr);
-
     // apply inverse regularization operator
-    ierr = this->m_OptimizationProblem->ApplyInvHessian(precx, x, this->m_GradState, this->firstrun, twolevel, this->m_PreProc); CHKERRQ(ierr);
+    ierr = this->m_OptimizationProblem->ApplyInvHessian(precx, x, this->firstrun, twolevel); CHKERRQ(ierr);
 
     // stop timer
     ierr = this->m_Opt->StopTimer(PMVEXEC); CHKERRQ(ierr);

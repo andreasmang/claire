@@ -72,7 +72,7 @@ class DistanceMeasure {
     PetscErrorCode SetAuxVariable(ScaField*, int);
 
     PetscErrorCode SetWorkVecField(VecField*,int);
-    PetscErrorCode SetWorkScaField(ScaField*);
+    PetscErrorCode SetWorkScaField(ScaField*,int);
 
     /*! set the mask */
     PetscErrorCode SetMask(ScaField*);
@@ -104,7 +104,8 @@ class DistanceMeasure {
     VecField *m_WorkVecField2;
     VecField *m_WorkVecField3;
     
-    ScaField *m_WorkScaField;
+    ScaField *m_WorkScaField1;
+    ScaField *m_WorkScaField2;
 
     RegOpt* m_Opt;
 };

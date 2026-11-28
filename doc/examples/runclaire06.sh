@@ -14,19 +14,19 @@ bindir=../../bin
 datdir=../data
 
 # execute claire with default settings in parallel
-mpirun -np 20 $bindir/claire -mr $datdir/brain01.nii.gz -mt $datdir/brain02.nii.gz -betacont 7.750000e-04 -x ./ -velocity
+mpirun -np 20 $bindir/claire --reference $datdir/brain01.nii.gz --template $datdir/brain02.nii.gz --beta-target 7.750000e-04 -o ./ --save velocity
 
 
 #### commands explained
 # > mpirun -np 20   --- execute with 20 MPI tasks 
 # > $bindir/claire  --- name of the binary 
-# > -mr <file>      --- reference image (fixed image)
-# > -mt <file>      --- template image (image to be registered) 
-# > -betacont <dbl> --- use continuation in regularization
+# > --reference <file> --- reference image (fixed image)
+# > --template <file> --- template image (image to be registered) 
+# > --beta-target <dbl> --- use continuation in regularization
 #                       parameter until target regularization
 #                       parameter is reached 
-# > -x <folder>     --- output folder
-# > -velocity       --- write computed velocities to file: 
+# > -o <folder>     --- output folder
+# > --save velocity --- write computed velocities to file: 
 #                       velocity-field-x1.nii.gz (x1 component) 
 #                       velocity-field-x2.nii.gz (x2 component) 
 #                       velocity-field-x3.nii.gz (x3 component)

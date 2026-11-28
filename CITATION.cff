@@ -1,0 +1,83 @@
+# Citation metadata (https://citation-file-format.github.io); GitHub shows it as "Cite this repository"
+cff-version: 1.2.0
+message: "If you use CLAIRE in your research, please cite the paper below (and the two publications in the references)."
+title: "CLAIRE: Constrained Large Deformation Diffeomorphic Image Registration"
+type: software
+authors:
+  - given-names: George
+    family-names: Biros
+  - given-names: Malte
+    family-names: Brunn
+  - given-names: Amir
+    family-names: Gholami
+  - given-names: James
+    family-names: Herring
+  - given-names: Naveen
+    family-names: Himthani
+  - given-names: Andreas
+    family-names: Mang
+    email: andreas.mang@tufts.edu
+  - given-names: Miriam
+    family-names: Schulte
+repository-code: "https://github.com/andreasmang/claire"
+url: "https://andreasmang.github.io/claire/"
+version: v0.09
+date-released: 2026-11-28
+preferred-citation:
+  type: article
+  authors:
+    - given-names: Andreas
+      family-names: Mang
+    - given-names: Amir
+      family-names: Gholami
+    - given-names: Christos
+      family-names: Davatzikos
+    - given-names: George
+      family-names: Biros
+  title: "CLAIRE: A distributed-memory solver for constrained large deformation diffeomorphic image registration"
+  journal: "SIAM Journal on Scientific Computing"
+  volume: 41
+  issue: 5
+  start: "C548"
+  end: "C584"
+  year: 2019
+  doi: "10.1137/18M1207818"
+references:
+  - type: article
+    authors:
+      - given-names: Malte
+        family-names: Brunn
+      - given-names: Naveen
+        family-names: Himthani
+      - given-names: George
+        family-names: Biros
+      - given-names: Miriam
+        family-names: Mehl
+      - given-names: Andreas
+        family-names: Mang
+    title: "CLAIRE: Constrained Large Deformation Diffeomorphic Image Registration on Parallel Computing Architectures"
+    journal: "Journal of Open Source Software"
+    volume: 6
+    issue: 61
+    start: "3038"
+    year: 2021
+    doi: "10.21105/joss.03038"
+  - type: generic
+    authors:
+      - given-names: Andreas
+        family-names: Mang
+    title: "CLAIRE: Scalable GPU-Accelerated Algorithms for Diffeomorphic Image Registration in 3D"
+    collection-title: "Explorations in the Mathematics of Data Science"
+    collection-type: book
+    editors:
+      - given-names: Simon
+        family-names: Foucart
+      - given-names: Stephan
+        family-names: Wojtowytsch
+    publisher:
+      name: "Springer Nature Switzerland"
+      city: "Cham"
+    start: "167"
+    end: "215"
+    year: 2024
+    doi: "10.1007/978-3-031-66497-7_8"

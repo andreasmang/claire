@@ -1,4 +1,6 @@
 #include "PythonInterface.hpp"
+#include <stdexcept>
+#include <string>
 #include "RegOpt.hpp"
 #include "CLAIREUtils.hpp"
 #include "CLAIREInterface.hpp"
@@ -46,13 +48,22 @@ void CopyTo(Vec dst, const double* src, size_t size) {
   if (sizeof(double) == sizeof(ScalarType)) {
     std::copy(src, src+size, ptr);
   } else {
-    for (size_t i=0;i<size;++i) ptr[i] = static_cast<double>(src[i]);
+    for (size_t i=0;i<size;++i) ptr[i] = static_cast<ScalarType>(src[i]);
   }
 
   VecRestoreArray(dst, &ptr);
 }
 
 static size_t claire_cnt = 0;
+
+// a wrong array size raises std::invalid_argument, i.e., a Python ValueError (see pyclaire.i);
+// a bare 'throw;' outside a handler would call std::terminate and end the Python process
+static void CheckSize(const char* what, size_t size, size_t expected) {
+  if (size != expected) {
+    throw std::invalid_argument(std::string(what) + ": expected " + std::to_string(expected)
+                                + " values, got " + std::to_string(size));
+  }
+}
 
 claire::claire() {
   if (claire_cnt == 0) {
@@ -82,7 +93,16 @@ claire::~claire() {
 }
 
 void claire::setParameters(const std::vector<std::string>& args) {
-  regopt->SetParameter(args);
+  // invalid options raise a Python exception (ValueError; see pyclaire.i); --help and
+  // --version print and return
+  try {
+    regopt->SetParameter(args);
+  } catch (const reg::OptionExit&) {
+    return;
+  } catch (const reg::OptionError& e) {
+    throw std::invalid_argument(std::string(e.what())
+                                + (e.Valid().empty() ? "" : " (valid values: " + e.Valid() + ")"));
+  }
   if (!regopt->m_SetupDone) {
     regopt->DoSetup();
   }
@@ -101,17 +121,17 @@ void claire::setParameters(const std::vector<std::string>& args) {
 }
 
 void claire::setReferenceImage(const double* data, size_t size) {
-  if (size != static_cast<size_t>(regopt->m_Domain.nl)) throw;
+  CheckSize("setReferenceImage", size, static_cast<size_t>(regopt->m_Domain.nl));
   CopyTo(fields->mR, data, size);
   registration->SetReferenceImage(fields->mR);
 }
 void claire::setTemplateImage(const double* data, size_t size) {
-  if (size != static_cast<size_t>(regopt->m_Domain.nl)) throw;
+  CheckSize("setTemplateImage", size, static_cast<size_t>(regopt->m_Domain.nl));
   CopyTo(fields->mT, data, size);
   registration->SetTemplateImage(fields->mT);
 }
 void claire::setVelocityField(const double* data, size_t size) {
-  if (size != static_cast<size_t>(regopt->m_Domain.nl)*3) throw;
+  CheckSize("setVelocityField", size, static_cast<size_t>(regopt->m_Domain.nl)*3);
   CopyTo(fields->v1, data, regopt->m_Domain.nl);
   CopyTo(fields->v2, data+regopt->m_Domain.nl, regopt->m_Domain.nl);
   CopyTo(fields->v3, data+2*regopt->m_Domain.nl, regopt->m_Domain.nl);
@@ -119,13 +139,13 @@ void claire::setVelocityField(const double* data, size_t size) {
 }
 
 void claire::getVelocityField(double* data, size_t size) {
-  if (size != static_cast<size_t>(regopt->m_Domain.nl)*3) throw;
+  CheckSize("getVelocityField", size, static_cast<size_t>(regopt->m_Domain.nl)*3);
   CopyFrom(data, fields->v1, regopt->m_Domain.nl);
   CopyFrom(data+regopt->m_Domain.nl, fields->v2, regopt->m_Domain.nl);
   CopyFrom(data+2*regopt->m_Domain.nl, fields->v3, regopt->m_Domain.nl);
 }
 void claire::getFinalState(double* data, size_t size) {
-  if (size != static_cast<size_t>(regopt->m_Domain.nl)) throw;
+  CheckSize("getFinalState", size, static_cast<size_t>(regopt->m_Domain.nl));
   if (!fields->aux) reg::VecCreate(fields->aux, regopt->m_Domain.nl, regopt->m_Domain.ng);
   registration->GetFinalState(fields->aux);
   CopyFrom(data, fields->aux, size);

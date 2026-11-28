@@ -42,8 +42,14 @@ struct SpectralKernel {
                          const IntType nx_c[3],  const IntType osize_c[3], const IntType ostart_c[3]);
   
   PetscErrorCode Scale(ComplexType *pX, ScalarType val);
+  PetscErrorCode Nyquist(ComplexType *pX);
   
   PetscErrorCode Norm(ScalarType &norm, ComplexType *pXHat, const IntType w[3]);
+  
+  PetscErrorCode Spectrum(ScalarType &norm, ComplexType *pXHat, IntType *f_min, IntType *f_max);
+  
+  PetscErrorCode FP16(void *pX);
+  PetscErrorCode BF16(void *pX);
 };
 
 } // namespace reg

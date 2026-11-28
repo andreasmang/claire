@@ -154,7 +154,7 @@ PetscErrorCode OptimizationProblem::ComputeUpdateNorm(Vec x, ScalarType& normdx,
 /********************************************************************
  * @brief check gradient based on a taylor expansion
  *******************************************************************/
-PetscErrorCode OptimizationProblem::DerivativeCheckGradient() {
+PetscErrorCode OptimizationProblem::DerivativeCheckGradient(ScalarType* relerr) {
     PetscErrorCode ierr = 0;
     Vec v = NULL, vtilde = NULL, w = NULL, g = NULL;
     PetscRandom rctx;
@@ -227,6 +227,67 @@ PetscErrorCode OptimizationProblem::DerivativeCheckGradient() {
         ierr = DbgMsg(buffer); CHKERRQ(ierr);
     }
 
+    // Diagnostic only: compare w'g with a central difference of J along the random
+    // direction. A random w is nearly orthogonal to g, so in single precision this slope is
+    // close to the round-off of J and not reliable enough for pass/fail.
+    {
+        const ScalarType hc[3] = {1E-2, 1E-1, 1E0};
+        ScalarType Jp, Jm, dfd, scale, rel;
+        ierr = DbgMsg("central difference check (gradient, random direction)"); CHKERRQ(ierr);
+        snprintf(buffer, 256, "%-12s %-13s %-13s %-12s", "h", "fd", "w'g", "rel. error");
+        ierr = DbgMsg(buffer); CHKERRQ(ierr);
+        for (int i = 0; i < 3; ++i) {
+            ierr = VecWAXPY(vtilde, hc[i], w, v); CHKERRQ(ierr);
+            ierr = this->EvaluateObjective(&Jp, vtilde); CHKERRQ(ierr);
+            ierr = VecWAXPY(vtilde, -hc[i], w, v); CHKERRQ(ierr);
+            ierr = this->EvaluateObjective(&Jm, vtilde); CHKERRQ(ierr);
+            dfd = (Jp - Jm)/(2.0*hc[i]);
+            scale = std::max(std::abs(dfd), std::abs(dvJw));
+            rel = (scale > 0.0) ? std::abs(dfd - dvJw)/scale : 0.0;
+            snprintf(buffer, 256, "%e %+e %+e %e", hc[i], dfd, dvJw, rel);
+            ierr = DbgMsg(buffer); CHKERRQ(ierr);
+        }
+    }
+
+    // Pass/fail measure. Along the gradient direction w = g/||g|| the slope is largest
+    // (w'g = ||g||), so the finite difference is far above round-off. The ratio fd/(w'g)
+    // is 1 for a consistent gradient and inner product; a missing scale factor (e.g. the
+    // Lebesgue measure hd or the time step ht) or a sign error moves it far from 1.
+    // relerr = worst |fd/(w'g) - 1| over the step sizes.
+    // Step sizes: on the GPU, the semi-Lagrangian interpolation uses hardware texture
+    // filtering (cudaFilterModeLinear), whose weights have 8 fractional bits. Steps h <= 0.1
+    // move the departure points by less than 1/256 of a cell, and the measured ratio was
+    // off by up to 27% (SL2); for h = 1..10 it was within 1-10%, and beyond h ~ 30 the
+    // quadratic model no longer holds (measured on 32^3 and 64^3 grids, nt = 4 and 16).
+    {
+        const int nhc = 3;
+        const ScalarType hc[nhc] = {1E0, 3E0, 1E1};
+        ScalarType normg, Jp, Jm, dfd, relmax = 0.0;
+        ierr = VecNorm(g, NORM_2, &normg); CHKERRQ(ierr);
+        if (normg <= 0.0) {
+            relmax = 1.0;  // a zero gradient cannot be checked; report it as a failure
+        } else {
+            ierr = VecCopy(g, w); CHKERRQ(ierr);
+            ierr = VecScale(w, 1.0/normg); CHKERRQ(ierr);
+            snprintf(buffer, 256, "central difference along w = g/||g||  (hd = %e, ht = %e)",
+                     this->m_Opt->GetLebesgueMeasure(), this->m_Opt->GetTimeStepSize());
+            ierr = DbgMsg(buffer); CHKERRQ(ierr);
+            snprintf(buffer, 256, "%-12s %-13s %-13s %-12s", "h", "fd", "w'g", "fd/(w'g)");
+            ierr = DbgMsg(buffer); CHKERRQ(ierr);
+            for (int i = 0; i < nhc; ++i) {
+                ierr = VecWAXPY(vtilde, hc[i], w, v); CHKERRQ(ierr);
+                ierr = this->EvaluateObjective(&Jp, vtilde); CHKERRQ(ierr);
+                ierr = VecWAXPY(vtilde, -hc[i], w, v); CHKERRQ(ierr);
+                ierr = this->EvaluateObjective(&Jm, vtilde); CHKERRQ(ierr);
+                dfd = (Jp - Jm)/(2.0*hc[i]);
+                snprintf(buffer, 256, "%e %+e %+e %+e", hc[i], dfd, normg, dfd/normg);
+                ierr = DbgMsg(buffer); CHKERRQ(ierr);
+                relmax = std::max(relmax, static_cast<ScalarType>(std::abs(dfd/normg - 1.0)));
+            }
+        }
+        if (relerr != NULL) *relerr = relmax;
+    }
+
     // clean up
     if (v != NULL) {ierr = VecDestroy(&v); CHKERRQ(ierr); v = NULL;}
     if (w != NULL) {ierr = VecDestroy(&w); CHKERRQ(ierr); w = NULL;}
@@ -243,7 +304,7 @@ PetscErrorCode OptimizationProblem::DerivativeCheckGradient() {
 /********************************************************************
  * @brief check gradient based on a taylor expansion
  *******************************************************************/
-PetscErrorCode OptimizationProblem::DerivativeCheckHessian() {
+PetscErrorCode OptimizationProblem::DerivativeCheckHessian(ScalarType* relerr, ScalarType* relerrgrad) {
     PetscErrorCode ierr = 0;
     Vec v = NULL, vtilde = NULL, w = NULL, g = NULL, hvtilde = NULL;
     PetscRandom rctx;
@@ -255,7 +316,7 @@ PetscErrorCode OptimizationProblem::DerivativeCheckHessian() {
 
     ierr = Assert(this->m_Opt != NULL, "null pointer"); CHKERRQ(ierr);
 
-    ierr = DbgMsg("performing derivative check (gradient)"); CHKERRQ(ierr);
+    ierr = DbgMsg("performing derivative check (hessian)"); CHKERRQ(ierr);
     snprintf(buffer, 256, "%-12s %-12s %-12s %-12s", "h", "e(h)", "e(h^2)", "e(h^3)");
     ierr = DbgMsg(buffer); CHKERRQ(ierr);
 
@@ -319,6 +380,60 @@ PetscErrorCode OptimizationProblem::DerivativeCheckHessian() {
 
         snprintf(buffer, 256, "%e %e %e %e", htilde, e[0], e[1], e[2]);
         ierr = DbgMsg(buffer); CHKERRQ(ierr);
+    }
+
+    // One number for pass/fail: compare w'Hw with a second-order central difference of J
+    // (error O(h^2) plus round-off of order eps*|J|/h^2); best agreement over a few step
+    // sizes. With the Gauss-Newton Hessian, w'Hw is an approximation of the curvature.
+    {
+        const ScalarType hc[3] = {1E-1, 1E0, 1E1};
+        ScalarType Jp, Jm, d2fd, scale, rel, relmin = -1.0;
+        ierr = DbgMsg("central difference check (hessian)"); CHKERRQ(ierr);
+        snprintf(buffer, 256, "%-12s %-13s %-13s %-12s", "h", "fd", "w'Hw", "rel. error");
+        ierr = DbgMsg(buffer); CHKERRQ(ierr);
+        for (int i = 0; i < 3; ++i) {
+            ierr = VecWAXPY(vtilde, hc[i], w, v); CHKERRQ(ierr);
+            ierr = this->EvaluateObjective(&Jp, vtilde); CHKERRQ(ierr);
+            ierr = VecWAXPY(vtilde, -hc[i], w, v); CHKERRQ(ierr);
+            ierr = this->EvaluateObjective(&Jm, vtilde); CHKERRQ(ierr);
+            d2fd = (Jp - 2.0*Jv + Jm)/(hc[i]*hc[i]);
+            scale = std::max(std::abs(d2fd), std::abs(wTdvvJw));
+            rel = (scale > 0.0) ? std::abs(d2fd - wTdvvJw)/scale : 0.0;
+            snprintf(buffer, 256, "%e %+e %+e %e", hc[i], d2fd, wTdvvJw, rel);
+            ierr = DbgMsg(buffer); CHKERRQ(ierr);
+            if (relmin < 0.0 || rel < relmin) relmin = rel;
+        }
+        if (relerr != NULL) *relerr = relmin;
+    }
+
+    // Second measure: w'Hw vs a central difference of the gradient along w,
+    // w'(g(v + h w) - g(v - h w))/(2h): H is the derivative of the computed gradient.
+    // Unlike the curvature of J, this also holds if the gradient and the Hessian are
+    // premultiplied by the same operator (h1-seminorm-div; see CLAIREDivReg.cpp).
+    if (relerrgrad != NULL) {
+        const ScalarType hc[3] = {1E-1, 1E0, 1E1};
+        ScalarType Jp, wTgp, wTgm, d2fd, scale, rel, relmin = -1.0;
+        ierr = DbgMsg("central difference check (hessian vs gradient)"); CHKERRQ(ierr);
+        snprintf(buffer, 256, "%-12s %-13s %-13s %-12s", "h", "fd", "w'Hw", "rel. error");
+        ierr = DbgMsg(buffer); CHKERRQ(ierr);
+        for (int i = 0; i < 3; ++i) {
+            // the objective solves the state equation that the gradient needs
+            ierr = VecWAXPY(vtilde, hc[i], w, v); CHKERRQ(ierr);
+            ierr = this->EvaluateObjective(&Jp, vtilde); CHKERRQ(ierr);
+            ierr = this->EvaluateGradient(g, vtilde); CHKERRQ(ierr);
+            ierr = VecTDot(w, g, &wTgp); CHKERRQ(ierr);
+            ierr = VecWAXPY(vtilde, -hc[i], w, v); CHKERRQ(ierr);
+            ierr = this->EvaluateObjective(&Jp, vtilde); CHKERRQ(ierr);
+            ierr = this->EvaluateGradient(g, vtilde); CHKERRQ(ierr);
+            ierr = VecTDot(w, g, &wTgm); CHKERRQ(ierr);
+            d2fd = (wTgp - wTgm)/(2.0*hc[i]);
+            scale = std::max(std::abs(d2fd), std::abs(wTdvvJw));
+            rel = (scale > 0.0) ? std::abs(d2fd - wTdvvJw)/scale : 0.0;
+            snprintf(buffer, 256, "%e %+e %+e %e", hc[i], d2fd, wTdvvJw, rel);
+            ierr = DbgMsg(buffer); CHKERRQ(ierr);
+            if (relmin < 0.0 || rel < relmin) relmin = rel;
+        }
+        *relerrgrad = relmin;
     }
 
     // clean up

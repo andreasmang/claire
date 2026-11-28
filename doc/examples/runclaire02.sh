@@ -14,13 +14,13 @@ bindir=../../bin
 
 # execute claire with default settings in parallel
 # (using 20 MPI tasks (command: "mpirun -np 20"))
-mpirun -np 20 $bindir/claire -synthetic 0 -nx 128
+mpirun -np 20 $bindir/claire --synthetic 0 --grid-size 128
 
 #### commands explained
 # > mpirun -np 20    --- execute with 20 MPI tasks 
 # > $bindir/claire   --- name of the binary 
-# > -synthetic <int> --- select synthetic test problem 
-# > -nx size         --- define size of problem
+# > --synthetic <int> --- select synthetic test problem 
+# > --grid-size <n>  --- define size of problem
 #                        (other possibility: -nx 128x128x128) 
 
 

@@ -314,7 +314,56 @@ PetscErrorCode DifferentiationFD::Laplacian(ScalarType *l1,
 
     PetscFunctionReturn(ierr);
 }
- 
+
+
+PetscErrorCode DifferentiationFD::DivergenceX1(Vec l, const Vec v) {
+    PetscErrorCode ierr = 0;
+    const ScalarType *pv = nullptr;
+    ScalarType *pl;
+    PetscFunctionBegin;
+    
+    ierr = GetRawPointerRead(v, &pv); CHKERRQ(ierr);
+    ierr = GetRawPointerWrite(l, &pl); CHKERRQ(ierr);
+    
+    
+    DebugGPUStartEvent("FD Divergence");
+    
+    ZeitGeist_define(FD_DIV);
+    ZeitGeist_tick(FD_DIV);
+
+#if defined(REG_HAS_MPICUDA) || defined(REG_HAS_CUDA)
+    if (this->m_Opt->rank_cnt > 1) {
+      cudaMemset((void*)pl, 0, this->m_Opt->m_Domain.nl*sizeof(ScalarType));
+      
+      ZeitGeist_define(FD_COMM);
+      ZeitGeist_tick(FD_COMM);
+      this->m_GhostPlan->share_ghost_x(pv, this->m_Ghost); 
+      ZeitGeist_tock(FD_COMM);
+      ierr = computeDivergenceZ(pl, this->m_Ghost, this->m_Opt->m_Domain.isize, isizeg, halo, this->m_Opt->m_Domain.hx, true); CHKERRQ(ierr);
+    
+      ZeitGeist_tick(FD_COMM);
+      this->m_GhostPlan->share_ghost_x(pv, this->m_Ghost); 
+      ZeitGeist_tock(FD_COMM);
+      ierr = computeDivergenceY(pl, this->m_Ghost, this->m_Opt->m_Domain.isize, isizeg, halo, this->m_Opt->m_Domain.hx, true); CHKERRQ(ierr);
+      
+      ZeitGeist_tick(FD_COMM);
+      this->m_GhostPlan->share_ghost_x(pv, this->m_Ghost); 
+      ZeitGeist_tock(FD_COMM);
+      ierr = computeDivergenceX(pl, this->m_Ghost, this->m_Opt->m_Domain.isize, isizeg, halo, this->m_Opt->m_Domain.hx, true); CHKERRQ(ierr);
+    } else {
+      ierr = computeDivergence(pl, pv, pv, pv, this->mtex, this->m_Opt->m_Domain.isize, isizeg, halo, this->m_Opt->m_Domain.hx); CHKERRQ(ierr);
+    }
+#else
+    ierr = DebugNotImplemented(); CHKERRQ(ierr);
+#endif
+    ZeitGeist_tock(FD_DIV);
+    DebugGPUStopEvent();
+    
+    ierr = RestoreRawPointerWrite(l, &pl); CHKERRQ(ierr);
+    ierr = RestoreRawPointerRead(v, &pv); CHKERRQ(ierr);
+    
+    PetscFunctionReturn(ierr);
+}
 /********************************************************************
  * @brief compute divergence of a vector field
  *******************************************************************/
@@ -509,6 +558,14 @@ PetscErrorCode DifferentiationFD::InvRegTriLapOp(VecField* bv, VecField* v, bool
 }
 
 PetscErrorCode DifferentiationFD::LerayOperator(VecField* bv, VecField* v, ScalarType b0, ScalarType b1) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+
+  ierr = DebugNotImplemented(); CHKERRQ(ierr);
+
+  PetscFunctionReturn(ierr);
+}
+PetscErrorCode DifferentiationFD::LerayLapOperator(ScaField* bv, ScaField* v, ScalarType b0, ScalarType b1) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
 

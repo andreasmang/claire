@@ -5,6 +5,8 @@ APP_FILES=
 
 #general C++ files
 CPU_FILES += $(SRC_DIR)/RegOpt.cpp
+CPU_FILES += $(SRC_DIR)/OptionTable.cpp
+CPU_FILES += $(SRC_DIR)/RegOptOptions.cpp
 CPU_FILES += $(SRC_DIR)/RegToolsOpt.cpp
 CPU_FILES += $(SRC_DIR)/BenchmarkOpt.cpp
 CPU_FILES += $(SRC_DIR)/CLAIREUtils.cpp
@@ -86,7 +88,8 @@ else
 endif
 
 APP_FILES += $(APP_DIR)/claire.cpp
-APP_FILES += $(APP_DIR)/clairetools.cpp
+APP_FILES += $(APP_DIR)/claire-tools.cpp
+#APP_FILES += $(APP_DIR)/generator.cpp
 
 ifeq ($(BUILD_TEST),yes)
 	CPU_FILES += $(SRC_DIR)/UnitTestOpt.cpp
@@ -95,8 +98,9 @@ ifeq ($(BUILD_TEST),yes)
 	CPU_FILES += $(SRC_DIR)/UnitTests/SyntheticData.cpp
 	CPU_FILES += $(SRC_DIR)/UnitTests/TestClaire.cpp
 	CPU_FILES += $(SRC_DIR)/UnitTests/TestInterpolation.cpp
-	APP_FILES += $(APP_DIR)/benchmark.cpp
-	APP_FILES += $(APP_DIR)/test.cpp
+	CPU_FILES += $(SRC_DIR)/UnitTests/TestSolver.cpp
+	APP_FILES += $(APP_DIR)/claire-benchmark.cpp
+	APP_FILES += $(APP_DIR)/claire-test.cpp
 endif
 
 ifeq ($(BUILD_PYTHON),yes)

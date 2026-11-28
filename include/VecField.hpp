@@ -41,7 +41,7 @@ class VecField {
     VecField(RegOpt*, Vec);
     VecField(RegOpt*, Vec, Vec, Vec);
     VecField(RegOpt*,int);
-    VecField(IntType,IntType);
+    VecField(RegOpt*, IntType,IntType);
     virtual ~VecField();
 
     PetscErrorCode SetOpt(RegOpt*);
@@ -153,6 +153,9 @@ class VecField {
     PetscErrorCode Allocate(int);
 
     RegOpt* m_Opt;
+    
+    IntType m_nl;
+    IntType m_ng;
 };
 
 

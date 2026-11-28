@@ -43,6 +43,7 @@ struct DifferentiationKernel {
   PetscErrorCode Bilaplacian(ScalarType, ScalarType=0.0);
   PetscErrorCode Trilaplacian(ScalarType, ScalarType=0.0);
   PetscErrorCode InverseLaplacian(bool, ScalarType, ScalarType=0.0);
+  PetscErrorCode ScaInverseLaplacian(bool, ScalarType, ScalarType=0.0);
   PetscErrorCode InverseBilaplacian(bool, ScalarType, ScalarType=0.0);
   PetscErrorCode InverseTrilaplacian(bool, ScalarType, ScalarType=0.0);
   PetscErrorCode TrilaplacianFunctional(ScalarType, ScalarType=0.0);
@@ -51,9 +52,11 @@ struct DifferentiationKernel {
   
   PetscErrorCode Gradient();
   PetscErrorCode Divergence();
+  PetscErrorCode DivergenceX1();
   
   PetscErrorCode Leray(ScalarType, ScalarType);
-  PetscErrorCode InvRegLeray(ScalarType, ScalarType, ScalarType);
+  PetscErrorCode LerayLap(ScalarType, ScalarType);
+  PetscErrorCode InvRegLeray(ScalarType, ScalarType, ScalarType, bool=false);
 };
 
 } // namespace reg

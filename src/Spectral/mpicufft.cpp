@@ -17,6 +17,13 @@
 #define cudaCheck(e) {e}
 #endif
 
+#define USE_FFT3D
+//#define COPY_FILTER kernel.FP16
+
+#ifdef COPY_FILTER
+#include "SpectralKernel.hpp"
+#endif
+
 inline int getStartIdx(std::vector<size_t> &idx, size_t begin, size_t size,
                        const std::vector<size_t> &starts, const std::vector<size_t> &sizes, size_t offset,
                        size_t lower, size_t upper, int pcnt) {
@@ -36,7 +43,8 @@ inline int getStartIdx(std::vector<size_t> &idx, size_t begin, size_t size,
   return pidx;
 }
 
-template<typename T> struct cuFFT {
+template<typename T> struct cuFFT;
+template<> struct cuFFT<float> {
   using C_t = cufftComplex;
   using R_t = cufftReal;
   
@@ -53,9 +61,9 @@ template<typename T> struct cuFFT {
   static inline R_t* real(void *ptr) { return static_cast<R_t*>(ptr); };
   static inline R_t* real(const void *ptr) { return static_cast<R_t*>(const_cast<void*>(ptr)); };
 };
-template<typename T> decltype(cufftExecR2C)* cuFFT<T>::execR2C = cufftExecR2C;
-template<typename T> decltype(cufftExecC2R)* cuFFT<T>::execC2R = cufftExecC2R;
-template<typename T> decltype(cufftExecC2C)* cuFFT<T>::execC2C = cufftExecC2C;
+decltype(cufftExecR2C)* cuFFT<float>::execR2C = cufftExecR2C;
+decltype(cufftExecC2R)* cuFFT<float>::execC2R = cufftExecC2R;
+decltype(cufftExecC2C)* cuFFT<float>::execC2C = cufftExecC2C;
 template<> struct cuFFT<double> {
   using C_t = cufftDoubleComplex;
   using R_t = cufftDoubleReal;
@@ -96,8 +104,11 @@ template<typename T> MPIcuFFT<T>::MPIcuFFT(MPI_Comm comm, bool cuda_aware)
   
   MPI_Comm_size(comm, &pcnt);
   MPI_Comm_rank(comm, &pidx);
-  
+
+  fft3d = false;
+#ifdef USE_FFT3D
   fft3d = (pcnt == 1);
+#endif
   
   isizex.resize(pcnt, 0);
   istartx.resize(pcnt, 0);
@@ -184,6 +195,8 @@ template<typename T> void MPIcuFFT<T>::initFFT(size_t nx, size_t ny, size_t nz, 
   // if alltoall msg is to small ( < 512kB)
   size_t local_volume = isizex[0]*osizey[0]*osizez*sizeof(T)*2;
   if (pcnt > 4 && cuda_aware && local_volume <= 524288) comm_mode = All2All;
+  comm_mode = Peer;
+  
   
   domainsize = 2*sizeof(T)*std::max(isizex[pidx]*isizey*((isizez/2) + 1), osizex*osizey[pidx]*osizez);
   
@@ -209,8 +222,10 @@ template<typename T> void MPIcuFFT<T>::initFFT(size_t nx, size_t ny, size_t nz, 
     long long n[3] = {static_cast<long long>(osizex), static_cast<long long>(isizey), static_cast<long long>(isizez)};
     long long nembed[1] = {1};
     
-    cudaCheck(cufftMakePlanMany64(planR2C, 2, &n[1], 0, 0, 0, 0, 0, 0, cuFFT<T>::R2Ctype, batch, &ws_r2c));
-    cudaCheck(cufftMakePlanMany64(planC2R, 2, &n[1], 0, 0, 0, 0, 0, 0, cuFFT<T>::C2Rtype, batch, &ws_c2r));
+    //cudaCheck(cufftMakePlanMany64(planR2C, 2, &n[1], 0, 0, 0, 0, 0, 0, cuFFT<T>::R2Ctype, batch, &ws_r2c));
+    //cudaCheck(cufftMakePlanMany64(planC2R, 2, &n[1], 0, 0, 0, 0, 0, 0, cuFFT<T>::C2Rtype, batch, &ws_c2r));
+    cudaCheck(cufftMakePlanMany64(planR2C, 2, &n[1], 0, 0, isizey*isizez, 0, 0, osizey[pidx]*osizez, cuFFT<T>::R2Ctype, batch, &ws_r2c));
+    cudaCheck(cufftMakePlanMany64(planC2R, 2, &n[1], 0, 0, osizey[pidx]*osizez, 0, 0, isizey*isizez, cuFFT<T>::C2Rtype, batch, &ws_c2r));
     cudaCheck(cufftMakePlanMany64(planC2C, 1, n, nembed, osizey[pidx]*osizez, 1, nembed, osizey[pidx]*osizez, 1, cuFFT<T>::C2Ctype, osizey[pidx]*osizez, &ws_c2c));
     
     fft_worksize = std::max(ws_r2c, ws_c2r);
@@ -272,8 +287,11 @@ template<typename T> void MPIcuFFT<T>::execR2C(void *out, const void *in) {
   R_t *real    = cuFFT<T>::real(in);
   C_t *complex = cuFFT<T>::complex(out);
   if (fft3d) {
+    ZeitGeist_define(r2c_3dfft);
+    ZeitGeist_tick(r2c_3dfft);
     cuFFT<T>::execR2C(planR2C, real, complex);
     cudaCheck(cudaDeviceSynchronize());
+    ZeitGeist_tock(r2c_3dfft);
   } else {
     C_t *recv_ptr, *send_ptr, *temp_ptr;
     temp_ptr = cuFFT<T>::complex(mem_d[0]);
@@ -313,7 +331,7 @@ template<typename T> void MPIcuFFT<T>::execR2C(void *out, const void *in) {
       //MPI_Waitall(pcnt, send_req.data(), MPI_STATUSES_IGNORE);
       for (auto p : comm_order) { // transpose each (missing) block and send it to respective process
       //for (int i=1; i<pcnt; ++i) { // transpose each (missing) block and send it to respective process
-        //if (p == pidx) continue;
+        if (p == pidx) continue;
         //int p = (pcnt + pidx - i)%pcnt;
         MPI_Irecv((&recv_ptr[istartx[p]*osizez*osizey[pidx]]),
           sizeof(C_t)*isizex[p]*osizez*osizey[pidx], MPI_BYTE,
@@ -378,10 +396,26 @@ template<typename T> void MPIcuFFT<T>::execR2C(void *out, const void *in) {
       cudaCheck(cudaDeviceSynchronize());
       MPI_Alltoallv(send_ptr, sendcount.data(), senddispl.data(), MPI_BYTE,
                     recv_ptr, recvcount.data(), recvdispl.data(), MPI_BYTE, comm);
+      cudaCheck(cudaDeviceSynchronize());
       ZeitGeist_tock(r2c_comm);
     }
     ZeitGeist_define(r2c_1dfft);
     ZeitGeist_tick(r2c_1dfft);
+
+#ifdef COPY_FILTER
+    reg::SpectralKernel kernel;
+    kernel.nx[0] = isizex[pidx];
+    kernel.nx[1] = isizey;
+    kernel.nx[2] = isizez;
+    kernel.nl[0] = osizex;
+    kernel.nl[1] = osizey[pidx];
+    kernel.nl[2] = osizez;
+    kernel.nstart[0] = 0;
+    kernel.nstart[1] = ostarty[pidx];
+    kernel.nstart[2] = 0;
+    COPY_FILTER((void*)temp_ptr);
+#endif    
+
     // compute remaining 1d FFT, for cuda-aware recv and temp buffer are identical
     cudaCheck(cuFFT<T>::execC2C(planC2C, temp_ptr, complex, CUFFT_FORWARD));
     cudaCheck(cudaDeviceSynchronize());
@@ -399,8 +433,11 @@ template<typename T> void MPIcuFFT<T>::execC2R(void *out, const void *in) {
   R_t *real    = cuFFT<T>::real(out);
   C_t *complex = cuFFT<T>::complex(in);
   if (fft3d) {
+    ZeitGeist_define(c2r_3dfft);
+    ZeitGeist_tick(c2r_3dfft);
     cuFFT<T>::execC2R(planC2R, complex, real);
     cudaCheck(cudaDeviceSynchronize());
+    ZeitGeist_tock(c2r_3dfft);
   } else {
     C_t *recv_ptr, *send_ptr, *temp_ptr, *copy_ptr;
     temp_ptr = cuFFT<T>::complex(mem_d[0]);
@@ -426,7 +463,7 @@ template<typename T> void MPIcuFFT<T>::execC2R(void *out, const void *in) {
       //MPI_Waitall(pcnt, send_req.data(), MPI_STATUSES_IGNORE);
       for (auto p : comm_order) { // copy blocks and send to respective process
       //for (int i=1; i<pcnt; ++i) { // copy blocks and send to respective process
-        //if (p == pidx) continue;
+        if (p == pidx) continue;
         //int p = (pcnt + pidx - i)%pcnt;
         MPI_Irecv(&recv_ptr[isizex[pidx]*osizez*ostarty[p]],
                   sizeof(C_t)*isizex[pidx]*osizez*osizey[p], MPI_BYTE,
@@ -488,6 +525,21 @@ template<typename T> void MPIcuFFT<T>::execC2R(void *out, const void *in) {
       cudaCheck(cudaDeviceSynchronize());
       ZeitGeist_tock(c2r_comm);
     }
+    
+#ifdef COPY_FILTER
+    reg::SpectralKernel kernel;
+    kernel.nx[0] = isizex[pidx];
+    kernel.nx[1] = isizey;
+    kernel.nx[2] = isizez;
+    kernel.nl[0] = osizex;
+    kernel.nl[1] = osizey[pidx];
+    kernel.nl[2] = osizez;
+    kernel.nstart[0] = 0;
+    kernel.nstart[1] = ostarty[pidx];
+    kernel.nstart[2] = 0;
+    COPY_FILTER((void*)copy_ptr);
+#endif
+    
     ZeitGeist_define(c2r_2dfft);
     ZeitGeist_tick(c2r_2dfft);
     cudaCheck(cuFFT<T>::execC2R(planC2R, copy_ptr, real));
@@ -521,6 +573,13 @@ template<typename T> void MPIcuFFT<T>::changeSize(void *out, const void *in, MPI
       break;
   };
   
+  /*printf("%i: ir%lix%lix%li, ic%lix%lix%li, is%li, or%lix%lix%li, oc%lix%lix%li, os%li\n", pidx, 
+      fft_i->isizex[pidx], fft_i->isizey, fft_i->isizez,
+      fft_i->osizex, fft_i->osizey[pidx], fft_i->osizez,
+      fft_i->domainsize,
+      fft_o->isizex[pidx], fft_o->isizey, fft_o->isizez,
+      fft_o->osizex, fft_o->osizey[pidx], fft_o->osizez,
+      fft_o->domainsize);*/
   if (clear_output) {
     cudaCheck(cudaMemset(out, 0, fft_o->domainsize));
   }

@@ -200,7 +200,7 @@ PetscErrorCode DifferentiationKernel::InverseTrilaplacian(bool usesqrt, ScalarTy
     if (b1 == 0.0) {
       ierr = SpectralKernelCall<InverseNLaplacianSqrtKernel<3> >(nstart, nx, nl,
         pXHat[0], pXHat[1], pXHat[2],
-        scale, sqrt(b0)); CHKERRQ(ierr);
+        scale, b0); CHKERRQ(ierr);
     } else {
       ierr = SpectralKernelCall<RelaxedInverseNLaplacianSqrtKernel<3> >(nstart, nx, nl, 
         pXHat[0], pXHat[1], pXHat[2],

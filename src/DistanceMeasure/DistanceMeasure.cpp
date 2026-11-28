@@ -78,6 +78,8 @@ PetscErrorCode DistanceMeasure::Initialize() {
     this->m_AdjointVariable = nullptr;
     this->m_IncStateVariable = nullptr;
     this->m_IncAdjointVariable = nullptr;
+    this->m_WorkScaField1 = nullptr;
+    this->m_WorkScaField2 = nullptr;
     this->m_WorkVecField1 = nullptr;
     this->m_WorkVecField2 = nullptr;
     this->m_WorkVecField3 = nullptr;
@@ -191,7 +193,7 @@ PetscErrorCode DistanceMeasure::SetWorkVecField(VecField* v, int id) {
 }
 
 
-PetscErrorCode DistanceMeasure::SetWorkScaField(ScaField* v) {
+PetscErrorCode DistanceMeasure::SetWorkScaField(ScaField* v, int idx) {
     PetscErrorCode ierr = 0;
     PetscFunctionBegin;
 
@@ -199,7 +201,12 @@ PetscErrorCode DistanceMeasure::SetWorkScaField(ScaField* v) {
 
     ierr = Assert(v != nullptr, "null pointer"); CHKERRQ(ierr);
 
-    this->m_WorkScaField = v;
+    if (idx == 1) {
+      this->m_WorkScaField1 = v;
+    }
+    if (idx == 2) {
+      this->m_WorkScaField2 = v;
+    }
 
     this->m_Opt->Exit(__func__);
 

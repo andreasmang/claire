@@ -34,17 +34,12 @@ struct H0PrecondKernel {
   
   ScalarType *pWS;
   
-  ScalarType beta;
-  ScalarType diag;
-  
   IntType nl;
   
   PetscErrorCode gMgMT();
-  PetscErrorCode gMgMT2();
+  PetscErrorCode gMgMT(ScalarType, bool);
   PetscErrorCode res(ScalarType &res);
-  PetscErrorCode res2(ScalarType &res);
   PetscErrorCode pTAp(ScalarType &res);
-  PetscErrorCode pTAp2(ScalarType &res);
   PetscErrorCode CGres(ScalarType &res);
   PetscErrorCode CGp(ScalarType alpha);
   

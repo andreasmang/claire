@@ -56,8 +56,11 @@ class Spectral {
     PetscErrorCode ProlongMerge(ComplexType *xf, const ComplexType *xc, Spectral* fft_coarse);
     
     PetscErrorCode Scale(ComplexType *x, ScalarType scale);
+    PetscErrorCode Nyquist(ComplexType *x);
     
-    PetscErrorCode Norm(ScalarType &norm, ComplexType *x, Spectral* size=nullptr);
+    PetscErrorCode Norm(ScalarType &norm, ComplexType *x, Spectral* size=nullptr, ScalarType* work=nullptr);
+    
+    PetscErrorCode Spectrum(ScalarType &spectrum, ComplexType *x, IntType *f_min, IntType *f_max, ScalarType* work);
     
     ComplexType *m_WorkSpace; // 3*nalloc > 3*N
     VecField* m_WorkVecField;

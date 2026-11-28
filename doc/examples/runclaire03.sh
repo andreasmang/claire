@@ -20,14 +20,14 @@ bindir=../../bin
 datdir=../data
 
 # execute claire with default settings
-mpirun -np 20 $bindir/claire -mr $datdir/brain01.nii.gz -mt $datdir/brain02.nii.gz
+mpirun -np 20 $bindir/claire --reference $datdir/brain01.nii.gz --template $datdir/brain02.nii.gz
 
 
 #### commands explained
 # > mpirun -np 20  --- execute with 20 MPI tasks 
 # > $bindir/claire --- name of the binary 
-# > -mr <file>     --- reference image (fixed image)
-# > -mt <file>     --- template image (image to be registered) 
+# > --reference <file> --- reference image (fixed image)
+# > --template <file> --- template image (image to be registered) 
 
 
 

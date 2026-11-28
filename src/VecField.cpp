@@ -71,6 +71,8 @@ VecField::VecField(RegOpt* opt, Vec x1, Vec x2, Vec x3) {
     this->m_X2 = x2;
     this->m_X3 = x3;
     this->m_Allocated = this->m_Opt->m_Domain.nl*3;
+    this->m_nl = this->m_Opt->m_Domain.nl;
+    this->m_ng = this->m_Opt->m_Domain.ng;
     this->m_Owend = false;
     this->m_OwendX = false;
     //this->SetValue(0.);
@@ -88,6 +90,9 @@ VecField::VecField(RegOpt* opt, Vec x) {
     IntType nl = this->m_Opt->m_Domain.nl;
     IntType ng = this->m_Opt->m_Domain.ng;
     
+    this->m_nl = nl;
+    this->m_ng = ng;
+    
     GetRawPointer(this->m_X, &this->m_RawPtr);
     
     #ifdef REG_HAS_CUDA
@@ -100,9 +105,9 @@ VecField::VecField(RegOpt* opt, Vec x) {
         VecCreateSeqCUDAWithArray(PETSC_COMM_WORLD, 1, nl, &this->m_RawPtr[1*nl], &this->m_X2);
         VecCreateSeqCUDAWithArray(PETSC_COMM_WORLD, 1, nl, &this->m_RawPtr[2*nl], &this->m_X3);
       }
-      //ierr = VecSetType(this->m_X1, VECCUDA); CHKERRQ(ierr);
-      //ierr = VecSetType(this->m_X2, VECCUDA); CHKERRQ(ierr);
-      //ierr = VecSetType(this->m_X3, VECCUDA); CHKERRQ(ierr);
+      /*VecSetType(this->m_X1, VECCUDA);
+      VecSetType(this->m_X2, VECCUDA);
+      VecSetType(this->m_X3, VECCUDA);*/
     #else
       if (this->m_Opt->rank_cnt > 1) {
         VecCreateMPIWithArray(PETSC_COMM_WORLD, 1, nl, ng, &this->m_RawPtr[0*nl], &this->m_X1);
@@ -115,7 +120,7 @@ VecField::VecField(RegOpt* opt, Vec x) {
       }
     #endif
     
-    this->m_Allocated = this->m_Opt->m_Domain.nl*3;
+    this->m_Allocated = this->m_nl*3;
     this->m_Owend = true;
     this->m_OwendX = false;
     //this->SetValue(0.);
@@ -137,8 +142,9 @@ VecField::VecField(RegOpt* opt, int level) {
 /********************************************************************
  * @brief constructor
  *******************************************************************/
-VecField::VecField(IntType nl, IntType ng) {
+VecField::VecField(RegOpt* opt, IntType nl, IntType ng) {
     this->Initialize();
+    this->SetOpt(opt);
     this->Allocate(nl, ng);
 }
 
@@ -170,6 +176,9 @@ PetscErrorCode VecField::Initialize(void) {
     
     this->m_Owend = false;
     this->m_OwendX = false;
+    
+    this->m_nl = 0;
+    this->m_ng = 0;
     
     PetscFunctionReturn(ierr);
 }
@@ -230,9 +239,18 @@ PetscErrorCode VecField::SetVector(Vec x) {
     ierr = this->ClearMemory(); CHKERRQ(ierr);
     
     this->m_X = x;
+    #ifdef REG_HAS_CUDA
+        ierr = VecSetType(this->m_X, VECCUDA); CHKERRQ(ierr);
+    #else
+        ierr = VecSetFromOptions(this->m_X); CHKERRQ(ierr);
+    #endif
     
-    IntType nl = this->m_Opt->m_Domain.nl;
-    IntType ng = this->m_Opt->m_Domain.ng;
+    this->m_X1 = nullptr;
+    this->m_X2 = nullptr;
+    this->m_X3 = nullptr;
+    
+    IntType nl = this->m_nl;
+    IntType ng = this->m_ng;
     
     GetRawPointer(this->m_X, &this->m_RawPtr);
     
@@ -261,7 +279,7 @@ PetscErrorCode VecField::SetVector(Vec x) {
       }
     #endif
     
-    this->m_Allocated = this->m_Opt->m_Domain.nl*3;
+    this->m_Allocated = this->m_nl*3;
     this->m_Owend = true;
     this->m_OwendX = false;
 
@@ -370,6 +388,9 @@ PetscErrorCode VecField::Allocate(IntType nl, IntType ng) {
         ierr = VecSetFromOptions(this->m_X); CHKERRQ(ierr);
     #endif
     
+    this->m_nl = nl;
+    this->m_ng = ng;
+    
     ierr = GetRawPointer(this->m_X, &this->m_RawPtr); CHKERRQ(ierr);
     
     #ifdef REG_HAS_CUDA
@@ -456,12 +477,12 @@ PetscErrorCode VecField::Copy(VecField* v) {
 PetscErrorCode VecField::DebugInfo(std::string str, int line, const char *file) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
-  
+    
   if (this->m_Opt->m_Verbosity > 2) {
       ScalarType maxval, minval, nvx1, nvx2, nvx3;
       std::stringstream ss;
       
-    if (this->m_Opt->m_Verbosity > 3) {
+    /*if (this->m_Opt->m_Verbosity > 3) {
       ScalarType *p_x1, *p_x2, *p_x3;
       IntType nl;
       size_t fingerprint = 0;
@@ -469,7 +490,7 @@ PetscErrorCode VecField::DebugInfo(std::string str, int line, const char *file) 
       ierr = VecGetArray(this->m_X2, &p_x2); CHKERRQ(ierr);
       ierr = VecGetArray(this->m_X3, &p_x3); CHKERRQ(ierr);
       // compute size of each individual component
-      nl = this->m_Opt->m_Domain.nl;
+      nl = this->m_nl;
   #pragma omp parallel for
       for (IntType i = 0; i < nl; ++i) {
 #if defined(PETSC_USE_REAL_SINGLE)
@@ -489,32 +510,33 @@ PetscErrorCode VecField::DebugInfo(std::string str, int line, const char *file) 
       ss  << str << " hash: " << std::hex << fingerprint;
       ierr = DbgMsgCall(ss.str(), line, file, 3); CHKERRQ(ierr);
       ss.str(std::string()); ss.clear();
-    }
+    }*/
 
       ierr = this->Norm(nvx1, nvx2, nvx3); CHKERRQ(ierr);
       ss  << str << " norm: (" << std::scientific
           << nvx1 << "," << nvx2 << "," << nvx3 <<")";
       ierr = DbgMsgCall(ss.str(),line,file,2); CHKERRQ(ierr);
       ss.str(std::string()); ss.clear();
-      
-      ierr = VecMax(this->m_X1, NULL, &maxval); CHKERRQ(ierr);
-      ierr = VecMin(this->m_X1, NULL, &minval); CHKERRQ(ierr);
-      ss  << str << " min/max: [" << std::scientific
-          << minval << "," << maxval << "]";
-      ierr = DbgMsgCall(ss.str(),0,0,2); CHKERRQ(ierr);
-      ss.str(std::string()); ss.clear();
-      ierr = VecMax(this->m_X2, NULL, &maxval); CHKERRQ(ierr);
-      ierr = VecMin(this->m_X2, NULL, &minval); CHKERRQ(ierr);
-      ss  << std::string(str.size(),' ') << "          [" << std::scientific
-          << minval << "," << maxval << "] ";
-      ierr = DbgMsgCall(ss.str(),0,0,2); CHKERRQ(ierr);
-      ss.str(std::string()); ss.clear();
-      ierr = VecMax(this->m_X3, NULL, &maxval); CHKERRQ(ierr);
-      ierr = VecMin(this->m_X3, NULL, &minval); CHKERRQ(ierr);
-      ss  << std::string(str.size(), ' ') << "          [" << std::scientific
-          << minval << "," << maxval << "]";
-      ierr = DbgMsgCall(ss.str(),0,0,2); CHKERRQ(ierr);
-      ss.str(std::string()); ss.clear();
+      if (this->m_OwendX) { // there is a problem with min and max if a not self-allocated vector is used
+        ierr = VecMax(this->m_X1, NULL, &maxval); CHKERRQ(ierr);
+        ierr = VecMin(this->m_X1, NULL, &minval); CHKERRQ(ierr);
+        ss  << str << " min/max: [" << std::scientific
+            << minval << "," << maxval << "]";
+        ierr = DbgMsgCall(ss.str(),0,0,2); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+        ierr = VecMax(this->m_X2, NULL, &maxval); CHKERRQ(ierr);
+        ierr = VecMin(this->m_X2, NULL, &minval); CHKERRQ(ierr);
+        ss  << std::string(str.size(),' ') << "          [" << std::scientific
+            << minval << "," << maxval << "] ";
+        ierr = DbgMsgCall(ss.str(),0,0,2); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+        ierr = VecMax(this->m_X3, NULL, &maxval); CHKERRQ(ierr);
+        ierr = VecMin(this->m_X3, NULL, &minval); CHKERRQ(ierr);
+        ss  << std::string(str.size(), ' ') << "          [" << std::scientific
+            << minval << "," << maxval << "]";
+        ierr = DbgMsgCall(ss.str(),0,0,2); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+      }
   }
   
   PetscFunctionReturn(ierr);
@@ -530,12 +552,12 @@ PetscErrorCode VecField::SetValue(ScalarType value) {
     PetscFunctionBegin;
 
 #ifdef REG_HAS_CUDA
-    ScalarType *pW[3];
+    ScalarType *pW[3] = {nullptr, nullptr, nullptr};
     ierr = this->GetArraysWrite(pW); CHKERRQ(ierr);
     
-    ierr = reg::SetValue(pW[0], value, this->m_Opt->m_Domain.nl); CHKERRQ(ierr);
-    ierr = reg::SetValue(pW[1], value, this->m_Opt->m_Domain.nl); CHKERRQ(ierr);
-    ierr = reg::SetValue(pW[2], value, this->m_Opt->m_Domain.nl); CHKERRQ(ierr);
+    ierr = reg::SetValue(pW[0], value, this->m_nl); CHKERRQ(ierr);
+    ierr = reg::SetValue(pW[1], value, this->m_nl); CHKERRQ(ierr);
+    ierr = reg::SetValue(pW[2], value, this->m_nl); CHKERRQ(ierr);
     
     ierr = this->RestoreArrays(); CHKERRQ(ierr);
 #else
@@ -855,7 +877,7 @@ PetscErrorCode VecField::SetComponents(const ScalarType *pX, std::string format)
     ierr = this->GetArraysWrite(p_x1, p_x2, p_x3);
 
     // compute size of each individual component
-    nl = this->m_Opt->m_Domain.nl;
+    nl = this->m_nl;
     
     bool block = true;
     if (format == "block") {
@@ -911,7 +933,7 @@ PetscErrorCode VecField::SetComponents(const ScalarType *pX1, const ScalarType *
     ierr = this->GetArraysWrite(p_x1, p_x2, p_x3); CHKERRQ(ierr);
 
     // compute size of each individual component
-    nl = this->m_Opt->m_Domain.nl;
+    nl = this->m_nl;
 
 #if defined(REG_HAS_CUDA) || defined(REG_HAS_MPICUDA)
       ierr = cudaMemcpy(static_cast<void*>(p_x1), static_cast<const void*>(pX1), 
@@ -975,7 +997,7 @@ PetscErrorCode VecField::GetComponents(ScalarType *pX, std::string format) {
     ierr = this->GetArraysRead(p_x1, p_x2, p_x3); CHKERRQ(ierr);
 
     // compute size of each individual component
-    nl = this->m_Opt->m_Domain.nl;
+    nl = this->m_nl;
     
     bool block = true;
     if (format == "block") {
@@ -1031,7 +1053,7 @@ PetscErrorCode VecField::GetComponents(ScalarType *pX1, ScalarType *pX2, ScalarT
     ierr = this->GetArraysRead(p_x1, p_x2, p_x3); CHKERRQ(ierr);
 
     // compute size of each individual component
-    nl = this->m_Opt->m_Domain.nl;
+    nl = this->m_nl;
 
 #if defined(REG_HAS_CUDA) || defined(REG_HAS_MPICUDA)
     ierr = cudaMemcpy(static_cast<void*>(pX1), static_cast<const void*>(p_x1), 
@@ -1320,7 +1342,9 @@ PetscErrorCode VecField::IsZero(bool &zero) {
     ierr = VecNorm(this->m_X3, NORM_INFINITY, &normv3); CHKERRQ(ierr);
 
     zero = (normv1 == 0.0) && (normv2 == 0.0) && (normv3 == 0.0);
-
+    
+    //zero = false;
+      
     PetscFunctionReturn(ierr);
 }
 

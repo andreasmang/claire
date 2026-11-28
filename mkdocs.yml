@@ -1,0 +1,97 @@
+# Website https://andreasmang.github.io/claire/, built from the files in doc/ with MkDocs and
+# Material for MkDocs (.github/workflows/docs.yml publishes it for every push to gpu).
+# Preview:  pip install mkdocs-material && mkdocs serve   (then open http://127.0.0.1:8000)
+site_name: CLAIRE
+site_description: >-
+  Constrained large deformation diffeomorphic image registration (3D) on one or several GPUs
+site_url: https://andreasmang.github.io/claire/
+repo_url: https://github.com/andreasmang/claire
+repo_name: andreasmang/claire
+edit_uri: ""
+copyright: CLAIRE is free software under the GNU General Public License.
+
+docs_dir: doc
+exclude_docs: |
+  paper/
+  data/
+
+theme:
+  name: material
+  logo: figs/logo.svg
+  favicon: figs/favicon.svg
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+  features:
+    - navigation.tabs
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - toc.integrate
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+extra_css:
+  - stylesheets/extra.css
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/andreasmang/claire
+      name: CLAIRE on GitHub
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Home: index.md
+  - Installation: README-INSTALL.md
+  - Running CLAIRE: README-RUNME.md
+  - Options: README-OPTIONS.md
+  - Publications: README-REFERENCES.md
+  - News: README-NEWS.md
+  - Contributing:
+      - Contributing: CONTRIBUTING.md
+      - Code of conduct: CODE_OF_CONDUCT.md

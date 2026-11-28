@@ -24,7 +24,6 @@
 #include "thrust/execution_policy.h"
 #include "cublas_v2.h"
 
-
 __global__ void VecSubMulGPU(ScalarType *pL, const ScalarType *pW, const ScalarType *pWts,
     const ScalarType *pMr, const ScalarType *pM, int nl) {
   int i = threadIdx.x + blockIdx.x*blockDim.x;
@@ -45,6 +44,14 @@ __global__ void VecSubGPU(ScalarType *pL, const ScalarType *pWts, const ScalarTy
   }
 }
 
+__global__ void VecMulGPU(ScalarType *pML, const ScalarType *pW, const ScalarType *pWts, int nl) {
+  int i = threadIdx.x + blockIdx.x*blockDim.x;
+  int k = blockIdx.y*nl + i;
+  
+  if (i < nl) {
+    pML[k] = - pW[i] * pWts[blockIdx.y] * pML[k];
+  }
+}
 __global__ void VecMulGPU(ScalarType *pL, const ScalarType *pW, const ScalarType *pWts,
     const ScalarType *pM, int nl) {
   int i = threadIdx.x + blockIdx.x*blockDim.x;
@@ -55,6 +62,14 @@ __global__ void VecMulGPU(ScalarType *pL, const ScalarType *pW, const ScalarType
   }
 }
 
+__global__ void VecNegGPU(ScalarType *pML, const ScalarType *pWts, int nl) {
+  int i = threadIdx.x + blockIdx.x*blockDim.x;
+  int k = blockIdx.y*nl + i;
+  
+  if (i < nl) {
+    pML[k] = - pWts[blockIdx.y] * pML[k];
+  }
+}
 __global__ void VecNegGPU(ScalarType *pL, const ScalarType *pWts, const ScalarType *pM, int nl) {
   int i = threadIdx.x + blockIdx.x*blockDim.x;
   int k = blockIdx.y*nl + i;
@@ -229,34 +244,42 @@ PetscErrorCode FinalConditionSL2::ComputeFinalConditionMaskAE() {
 }
 
 /* Final Condition for Incremental Adjoint Equation */
-PetscErrorCode FinalConditionSL2::ComputeFinalConditionIAE() {
+PetscErrorCode FinalConditionSL2::ComputeFinalConditionIAE(bool inplace) {
   PetscErrorCode ierr = 0;
   dim3 block(256, 1, 1);
   dim3 grid((nl + 255)/256, nc, 1);
   PetscFunctionBegin;
   
-  VecNegGPU<<<grid, block>>>(pL, pWts, pM, nl);
+  if (inplace) {
+    VecNegGPU<<<grid, block>>>(pL, pWts, nl);
+  } else {
+    VecNegGPU<<<grid, block>>>(pL, pWts, pM, nl);
+  }
   cudaDeviceSynchronize();
   cudaCheckKernelError();
   
   //cublasStatus_t stat;
-  cublasHandle_t handle; 
+  /*cublasHandle_t handle; 
   cublasCreate(&handle);
   cublasSnrm2(handle, nl*nc, pM, 1, &norm_mtilde_loc);
-  cublasDestroy(handle);
+  cublasDestroy(handle);*/
 
   
   PetscFunctionReturn(ierr);
 }
 
 /* Final Condition for Masked Incremental Adjoint Equation */
-PetscErrorCode FinalConditionSL2::ComputeFinalConditionMaskIAE() {
+PetscErrorCode FinalConditionSL2::ComputeFinalConditionMaskIAE(bool inplace) {
   PetscErrorCode ierr = 0;
   dim3 block(256, 1, 1);
   dim3 grid((nl + 255)/256, nc, 1);
   PetscFunctionBegin;
  
-  VecMulGPU<<<grid, block>>>(pL, pW, pWts, pM, nl);
+  if (inplace) {
+    VecMulGPU<<<grid, block>>>(pL, pW, pWts, nl);
+  } else {
+    VecMulGPU<<<grid, block>>>(pL, pW, pWts, pM, nl);
+  }
   cudaDeviceSynchronize();
   cudaCheckKernelError();
   
@@ -272,6 +295,10 @@ __global__ void FinalConditionAENCC_kernel (ScalarType *pL, const ScalarType *pM
   pL[i] = const1*(pMr[i]-mean_mR) - const2*(pM[i]-mean_m1);
 }
 
+__global__ void FinalConditionIAENCC_kernel (ScalarType *pMLtilde, const ScalarType *pMr, const ScalarType *pM, ScalarType const1tilde, ScalarType const3tilde, ScalarType const5, ScalarType mean_m1, ScalarType mean_mR) {
+  int i = threadIdx.x + blockIdx.x*blockDim.x;
+  pMLtilde[i] = const1tilde*(pMr[i]-mean_mR) + const3tilde*(pM[i]-mean_m1) - const5*pMLtilde[i];
+}
 __global__ void FinalConditionIAENCC_kernel (ScalarType *pLtilde, const ScalarType *pMr, const ScalarType *pM, const ScalarType *pMtilde, ScalarType const1tilde, ScalarType const3tilde, ScalarType const5, ScalarType mean_m1, ScalarType mean_mR) {
   int i = threadIdx.x + blockIdx.x*blockDim.x;
   pLtilde[i] = const1tilde*(pMr[i]-mean_mR) + const3tilde*(pM[i]-mean_m1) - const5*pMtilde[i];
@@ -410,25 +437,28 @@ PetscErrorCode FinalConditionNCC::ComputeInnerProductsFinalConditionAE() {
   PetscFunctionReturn(ierr);
 }
 
-PetscErrorCode FinalConditionNCC::ComputeInnerProductsFinalConditionIAE() {
+PetscErrorCode FinalConditionNCC::ComputeInnerProductsFinalConditionIAE(bool inplace) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
   
+  const ScalarType *pMLtilde = pMtilde;
+  if (inplace) pMLtilde = pLtilde;
+  
   sum_mR_loc = thrust::reduce(thrust::device, pMr, pMr+nl*nc);
   sum_m1_loc = thrust::reduce(thrust::device, pM, pM+nl*nc);
-  sum_mtilde_loc = thrust::reduce(thrust::device, pMtilde, pMtilde+nl*nc);
+  sum_mtilde_loc = thrust::reduce(thrust::device, pMLtilde, pMLtilde+nl*nc);
 
   //cublasStatus_t stat;
   cublasHandle_t handle; 
   cublasCreate(&handle);
 
   ScalarType norm_mtilde_loc = 0;
-  cublasSnrm2(handle, nl*nc, pMtilde, 1, &norm_mtilde_loc);
+  cublasSnrm2(handle, nl*nc, pMLtilde, 1, &norm_mtilde_loc);
   norm_mtilde_loc *= norm_mtilde_loc;
   
-  cublasSdot(handle, nl*nc, pMr, 1, pMtilde, 1, &inpr_mR_mtilde_loc);
+  cublasSdot(handle, nl*nc, pMr, 1, pMLtilde, 1, &inpr_mR_mtilde_loc);
   ierr = Assert(!PetscIsNanReal(inpr_mR_mtilde_loc), "is nan"); CHKERRQ(ierr);
-  cublasSdot(handle, nl*nc, pM, 1, pMtilde, 1, &inpr_m1_mtilde_loc);
+  cublasSdot(handle, nl*nc, pM, 1, pMLtilde, 1, &inpr_m1_mtilde_loc);
   ierr = Assert(!PetscIsNanReal(inpr_m1_mtilde_loc), "is nan"); CHKERRQ(ierr);
   cublasSnrm2(handle, nl*nc, pM, 1, &norm_m1_loc);
   norm_m1_loc *= norm_m1_loc;
@@ -445,7 +475,7 @@ PetscErrorCode FinalConditionNCC::ComputeInnerProductsFinalConditionIAE() {
 }
 
 /* Final Condition for Incremental Adjoint Equation */
-PetscErrorCode FinalConditionNCC::ComputeFinalConditionIAE() {
+PetscErrorCode FinalConditionNCC::ComputeFinalConditionIAE(bool inplace) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
   
@@ -454,14 +484,18 @@ PetscErrorCode FinalConditionNCC::ComputeFinalConditionIAE() {
     
   ScalarType const1tilde = const1 - const2;
   ScalarType const3tilde = const3 - const4;
-  FinalConditionIAENCC_kernel<<<grid, block>>>(pLtilde, pMr, pM, pMtilde, const1tilde, const3tilde, const5, mean_m1, mean_mR);
+  if (inplace) {
+    FinalConditionIAENCC_kernel<<<grid, block>>>(pLtilde, pMr, pM, const1tilde, const3tilde, const5, mean_m1, mean_mR);
+  } else {
+    FinalConditionIAENCC_kernel<<<grid, block>>>(pLtilde, pMr, pM, pMtilde, const1tilde, const3tilde, const5, mean_m1, mean_mR);
+  }
   cudaCheckKernelError();
   
   PetscFunctionReturn(ierr);
 }
 
 /* Final Condition for Incremental Adjoint Equation */
-PetscErrorCode FinalConditionNCC::ComputeFinalConditionMaskIAE() {
+PetscErrorCode FinalConditionNCC::ComputeFinalConditionMaskIAE(bool inplace) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
   

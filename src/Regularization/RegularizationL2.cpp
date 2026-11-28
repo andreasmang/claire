@@ -97,7 +97,7 @@ PetscErrorCode RegularizationL2::EvaluateFunctional(ScalarType* R, VecField* v) 
  *******************************************************************/
 PetscErrorCode RegularizationL2::EvaluateGradient(VecField* dvR, VecField* v) {
     PetscErrorCode ierr = 0;
-    ScalarType beta;
+    ScalarType beta, hd;
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
@@ -112,8 +112,10 @@ PetscErrorCode RegularizationL2::EvaluateGradient(VecField* dvR, VecField* v) {
     if (beta == 0.0) {
         ierr = dvR->SetValue(0.0); CHKERRQ(ierr);
     } else {        
+        // the gradient includes the Lebesgue measure hd, as the functional and the other norms do
+        hd = this->m_Opt->GetLebesgueMeasure();
         ierr = dvR->Copy(v); CHKERRQ(ierr);
-        ierr = dvR->Scale(beta); CHKERRQ(ierr);
+        ierr = dvR->Scale(hd*beta); CHKERRQ(ierr);
     }
 
     this->m_Opt->Exit(__func__);
@@ -168,7 +170,7 @@ PetscErrorCode RegularizationL2::ApplyInverse(VecField* Ainvx, VecField* x, bool
         ierr = VecCopy(x->m_X3, Ainvx->m_X3); CHKERRQ(ierr);
     } else {
         ierr = Ainvx->Copy(x); CHKERRQ(ierr);
-        ierr = Ainvx->Scale(1./beta); CHKERRQ(ierr);
+        ierr = Ainvx->Scale(applysqrt ? 1./sqrt(beta) : 1./beta); CHKERRQ(ierr);
     }
 
     this->m_Opt->Exit(__func__);

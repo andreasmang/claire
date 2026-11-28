@@ -524,6 +524,8 @@ void GhostPlan::share_ghost_x(const ScalarType* data, ScalarType* ghost_data) {
 	MPI_Request bs_s_request, bs_r_request;
 	MPI_Status ierr;
   
+  ZeitGeist_define(GHOST_COMM);
+  ZeitGeist_tick(GHOST_COMM);
 	timers[0]+=-MPI_Wtime();
 	MPI_Isend(&BS[0], bs_buf_size, MPI_T, dst_s, 0, col_comm, &bs_s_request);
 	MPI_Irecv(&GT[0], bs_buf_size, MPI_T, dst_r, 0, col_comm, &bs_r_request);
@@ -533,6 +535,7 @@ void GhostPlan::share_ghost_x(const ScalarType* data, ScalarType* ghost_data) {
   // overlap communication and copying
 	MPI_Wait(&bs_s_request, &ierr);
 	MPI_Wait(&bs_r_request, &ierr);
+  ZeitGeist_tock(GHOST_COMM);
   
 	cudaMemcpy(&ghost_data[g_size * isize[2] * isize[1]], 
 	            &data[0], 
@@ -586,12 +589,14 @@ void GhostPlan::share_ghost_x(const ScalarType* data, ScalarType* ghost_data) {
 	if (procid_c == 0)
 		dst_s = nprocs_c - 1;
   
+  ZeitGeist_tick(GHOST_COMM);
 	timers[0]+=-MPI_Wtime();
 	MPI_Isend(&TS[0], ts_buf_size, MPI_T, dst_s, 0, col_comm, &ts_s_request);
 	MPI_Irecv(&GT[0], ts_buf_size, MPI_T, dst_r, 0, col_comm, &ts_r_request);
 	MPI_Wait(&ts_s_request, &ierr);
 	MPI_Wait(&ts_r_request, &ierr);
 	timers[0]+=+MPI_Wtime();
+  ZeitGeist_tock(GHOST_COMM);
 
 #ifdef VERBOSE2
 	if(procid==0) {

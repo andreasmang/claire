@@ -32,6 +32,7 @@ struct ResamplingPara {
     ScalarType gridscale;
     IntType nx[3];
     bool normalize;
+    bool fit;
     bool clip;
     ScalarType shift;
     ScalarType scale;
@@ -74,6 +75,9 @@ class RegToolsOpt : public RegOpt {
 
     std::string GetVecFieldFN(int, int);
     std::string GetScaFieldFN(int);
+    /*! name of an output file derived from the file 'input': next to 'input', or in the output
+     *  folder (--output) if one is given (ReadWriteReg::Write puts the folder in front of it) */
+    std::string OutputFileName(const std::string& input, const std::string& name) const;
     virtual PetscErrorCode DisplayOptions(void);
 
 //    int m_NumLabels;
@@ -86,6 +90,7 @@ class RegToolsOpt : public RegOpt {
     virtual PetscErrorCode ParseArguments(int, char**);
     virtual PetscErrorCode Usage(bool advanced = false);
     virtual PetscErrorCode CheckArguments(void);
+    void RegisterOptions(OptionTable&);
 };
 
 

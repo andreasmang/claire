@@ -134,16 +134,24 @@ PetscErrorCode DistanceMeasureNCC::SetupScale(){
     ierr = this->m_ReferenceImage->RestoreArray(); CHKERRQ(ierr);
     ierr = this->m_TemplateImage->RestoreArray(); CHKERRQ(ierr);
     ierr = RestoreRawPointerRead(this->m_ObjWts, &kernel.pWts); CHKERRQ(ierr);
-
+    
+    ScalarType ngc_inv = 1./static_cast<ScalarType>(ng*nc);
+    
     // update the inner products and norms to include the image mean differences
-    inpr_mT_mR = inpr_mT_mR - sum_mR*sum_mT/ng;
-    norm_mT = norm_mT - sum_mT*sum_mT/ng;
-    norm_mR = norm_mR - sum_mR*sum_mR/ng;
+    inpr_mT_mR = inpr_mT_mR - sum_mR*sum_mT*ngc_inv;
+    norm_mT = norm_mT - sum_mT*sum_mT*ngc_inv;
+    norm_mR = norm_mR - sum_mR*sum_mR*ngc_inv;
 
     // Calculate two distance measures and scale
     l2distance = 0.5*hd*norm_l2/static_cast<ScalarType>(nc);
     nccdistance = 0.5 - 0.5*(inpr_mT_mR*inpr_mT_mR)/(norm_mT*norm_mR);
     this->m_Opt->m_Distance.scale = l2distance/nccdistance;
+    
+    if (this->m_Opt->m_Verbosity > 1) {
+        std::stringstream ss;
+        ss << "distance measure scale: " << this->m_Opt->m_Distance.scale;
+        ierr = DbgMsg1(ss.str()); CHKERRQ(ierr);
+    }
     //std::cout<<"scale = " << l2distance/nccdistance << std::endl;
     this->m_Opt->Exit(__func__);
 
@@ -160,7 +168,7 @@ PetscErrorCode DistanceMeasureNCC::EvaluateFunctional(ScalarType* D) {
     PetscErrorCode ierr = 0;
     //ScalarType *p_mr = NULL, *p_m = NULL, *p_w = NULL;
     DistanceMeasureKernel::EvaluateFunctionalNCC kernel;
-    IntType nt, ng;
+    IntType nt, ng, nc;
     ScalarType norm_m1, norm_mR, inpr_m1_mR, sum_m1, sum_mR, scale;
     int rval;
 
@@ -174,6 +182,7 @@ PetscErrorCode DistanceMeasureNCC::EvaluateFunctional(ScalarType* D) {
     // Get sizes
     nt = this->m_Opt->m_Domain.nt;
     ng = this->m_Opt->m_Domain.ng;
+    nc = this->m_Opt->m_Domain.nc;
     kernel.nc = this->m_Opt->m_Domain.nc;
     kernel.nl = this->m_Opt->m_Domain.nl;
     scale = this->m_Opt->m_Distance.scale;
@@ -219,12 +228,15 @@ PetscErrorCode DistanceMeasureNCC::EvaluateFunctional(ScalarType* D) {
     //PetscPrintf(PETSC_COMM_WORLD, "norm_mR = %0.4e\n", norm_mR);
     //PetscPrintf(PETSC_COMM_WORLD, "ng diff = %0.4e\n", 128*128*128-ng);
     //PetscPrintf(PETSC_COMM_WORLD, "D_o = %0.4e\n", 0.5 - 0.5*inpr_m1_mR*inpr_m1_mR/(norm_m1*norm_mR));
+    
+    ScalarType ngc_inv = 1./static_cast<ScalarType>(ng*nc);
+
 
     // subtract means from inner products and norms
-    inpr_m1_mR = inpr_m1_mR - sum_m1*sum_mR/ng;
-    norm_m1 = norm_m1 - sum_m1*sum_m1/ng;
-    norm_mR = norm_mR - sum_mR*sum_mR/ng;
-
+    inpr_m1_mR = inpr_m1_mR - sum_m1*sum_mR*ngc_inv;
+    norm_m1 = norm_m1 - sum_m1*sum_m1*ngc_inv;
+    norm_mR = norm_mR - sum_mR*sum_mR*ngc_inv;
+    
     //PetscPrintf(PETSC_COMM_WORLD, "inpr_m1_mR_s = %0.4e\n", inpr_m1_mR);
     //PetscPrintf(PETSC_COMM_WORLD, "norm_m1_s = %0.4e\n", norm_m1);
     //PetscPrintf(PETSC_COMM_WORLD, "norm_mR_s = %0.4e\n", norm_mR);
@@ -249,7 +261,7 @@ PetscErrorCode DistanceMeasureNCC::EvaluateFunctional(ScalarType* D) {
  *******************************************************************/
 PetscErrorCode DistanceMeasureNCC::SetFinalConditionAE() {
     PetscErrorCode ierr = 0;
-    IntType nt, ng;
+    IntType nt, ng, nc;
     int rval;
     //ScalarType *p_mr = NULL, *p_m = NULL, *p_l = NULL, *p_w = NULL;
     ScalarType norm_m1, norm_mR, inpr_m1_mR, sum_m1, sum_mR;
@@ -265,6 +277,7 @@ PetscErrorCode DistanceMeasureNCC::SetFinalConditionAE() {
 
     nt = this->m_Opt->m_Domain.nt;
     ng = this->m_Opt->m_Domain.ng;
+    nc = this->m_Opt->m_Domain.nc;
     kernel.nc = this->m_Opt->m_Domain.nc;
     kernel.nl = this->m_Opt->m_Domain.nl;
     hd  = this->m_Opt->GetLebesgueMeasure();
@@ -300,6 +313,9 @@ PetscErrorCode DistanceMeasureNCC::SetFinalConditionAE() {
     rval = MPI_Allreduce(&kernel.sum_mR_loc, &sum_mR, 1, MPIU_REAL, MPI_SUM, PETSC_COMM_WORLD);
     ierr = Assert(rval == MPI_SUCCESS, "mpi error"); CHKERRQ(ierr);
     
+    ScalarType ngc_inv = 1./static_cast<ScalarType>(ng*nc);
+
+    
     // first load the inner products
     //l = nt*nc*nl;
     //norm_m1 = this->inpr_m1;
@@ -307,9 +323,9 @@ PetscErrorCode DistanceMeasureNCC::SetFinalConditionAE() {
     //inpr_m1_mR = this->inpr_m1_mR;
     //
     //subtract means from inner products
-    inpr_m1_mR = inpr_m1_mR - sum_m1*sum_mR/ng;
-    norm_m1 = norm_m1 - sum_m1*sum_m1/ng;
-    norm_mR = norm_mR - sum_mR*sum_mR/ng;
+    inpr_m1_mR = inpr_m1_mR - sum_m1*sum_mR*ngc_inv;
+    norm_m1 = norm_m1 - sum_m1*sum_m1*ngc_inv;
+    norm_mR = norm_mR - sum_mR*sum_mR*ngc_inv;
 
     // Now, write the terminal condition to lambda
     kernel.const1 = scale*inpr_m1_mR/(hd*norm_m1*norm_mR);
@@ -319,10 +335,9 @@ PetscErrorCode DistanceMeasureNCC::SetFinalConditionAE() {
     //std::cout << "gradient const2 = " << kernel.const2 << std::endl;
     //
 
-    kernel.mean_m1 = sum_m1/ng;
-    kernel.mean_mR = sum_mR/ng;
+    kernel.mean_m1 = sum_m1*ngc_inv;
+    kernel.mean_mR = sum_mR*ngc_inv;
     
-
    if (this->m_Mask != NULL) {
         // mask objective functional
         ierr = this->m_Mask->GetArrayRead(kernel.pW); CHKERRQ(ierr);
@@ -353,7 +368,7 @@ PetscErrorCode DistanceMeasureNCC::SetFinalConditionAE() {
  *******************************************************************/
 PetscErrorCode DistanceMeasureNCC::SetFinalConditionIAE() {
     PetscErrorCode ierr = 0;
-    IntType nt, ng;
+    IntType nt, ng, nc;
     int rval;
     //ScalarType const1, const2, const3, const4, const5;
     ScalarType hd, scale; 
@@ -369,24 +384,32 @@ PetscErrorCode DistanceMeasureNCC::SetFinalConditionIAE() {
 
     nt = this->m_Opt->m_Domain.nt;
     ng = this->m_Opt->m_Domain.ng;
+    nc = this->m_Opt->m_Domain.nc;
     kernel.nc = this->m_Opt->m_Domain.nc;
     kernel.nl = this->m_Opt->m_Domain.nl;
     hd  = this->m_Opt->GetLebesgueMeasure();
     scale = this->m_Opt->m_Distance.scale;
+    
+    bool inplace = (this->m_IncAdjointVariable == this->m_IncStateVariable);
 
     // Index for final condition
     ierr = this->m_StateVariable->GetArrayRead(kernel.pM, 0, nt); CHKERRQ(ierr);
     ierr = this->m_ReferenceImage->GetArrayRead(kernel.pMr); CHKERRQ(ierr);
     
     if (this->m_Opt->m_OptPara.method == FULLNEWTON) {
+        if (inplace) {
+          ierr = ThrowError("full Newton Scheme can not be inplace"); CHKERRQ(ierr);
+        }
         ierr = this->m_IncAdjointVariable->GetArrayReadWrite(kernel.pLtilde, 0, nt); CHKERRQ(ierr);
         ierr = this->m_IncStateVariable->GetArrayRead(kernel.pMtilde, 0, nt); CHKERRQ(ierr);
     } else {
       ierr = this->m_IncAdjointVariable->GetArrayReadWrite(kernel.pLtilde); CHKERRQ(ierr);
-      ierr = this->m_IncStateVariable->GetArrayRead(kernel.pMtilde); CHKERRQ(ierr);
+      if (!inplace) {
+        ierr = this->m_IncStateVariable->GetArrayRead(kernel.pMtilde); CHKERRQ(ierr);
+      }
     }
     
-    ierr = kernel.ComputeInnerProductsFinalConditionIAE(); CHKERRQ(ierr);
+    ierr = kernel.ComputeInnerProductsFinalConditionIAE(inplace); CHKERRQ(ierr);
     
     rval = MPI_Allreduce(&kernel.norm_mR_loc, &norm_mR, 1, MPIU_REAL, MPI_SUM, PETSC_COMM_WORLD);
     ierr = Assert(rval == MPI_SUCCESS, "mpi error"); CHKERRQ(ierr);
@@ -416,14 +439,16 @@ PetscErrorCode DistanceMeasureNCC::SetFinalConditionIAE() {
     //norm_m1 = this->inpr_m1;
     //norm_mR = this->inpr_mR;
     //inpr_m1_mR = this->inpr_m1_mR;
+    
+    ScalarType ngc_inv = 1./static_cast<ScalarType>(ng*nc);
 
-    norm_m1 = norm_m1 - sum_m1*sum_m1/ng;
-    norm_mR = norm_mR - sum_mR*sum_mR/ng;
-    inpr_m1_mR = inpr_m1_mR - sum_m1*sum_mR/ng;
-    inpr_m1_mtilde = inpr_m1_mtilde - sum_m1*sum_mtilde/ng;
-    inpr_mR_mtilde = inpr_mR_mtilde - sum_mR*sum_mtilde/ng;
-    kernel.mean_m1 = sum_m1/ng;
-    kernel.mean_mR = sum_mR/ng;
+    norm_m1 = norm_m1 - sum_m1*sum_m1*ngc_inv;
+    norm_mR = norm_mR - sum_mR*sum_mR*ngc_inv;
+    inpr_m1_mR = inpr_m1_mR - sum_m1*sum_mR*ngc_inv;
+    inpr_m1_mtilde = inpr_m1_mtilde - sum_m1*sum_mtilde*ngc_inv;
+    inpr_mR_mtilde = inpr_mR_mtilde - sum_mR*sum_mtilde*ngc_inv;
+    kernel.mean_m1 = sum_m1*ngc_inv;
+    kernel.mean_mR = sum_mR*ngc_inv;
 
     
     // Now, write the terminal condition to lambda tilde
@@ -454,11 +479,13 @@ PetscErrorCode DistanceMeasureNCC::SetFinalConditionIAE() {
     
         ierr = this->m_Mask->RestoreArray(); CHKERRQ(ierr);
     } else {
-        ierr = kernel.ComputeFinalConditionIAE(); CHKERRQ(ierr);
+        ierr = kernel.ComputeFinalConditionIAE(inplace); CHKERRQ(ierr);
     }  
 
     ierr = this->m_IncAdjointVariable->RestoreArray(); CHKERRQ(ierr);
-    ierr = this->m_IncStateVariable->RestoreArray(); CHKERRQ(ierr);
+    if (!inplace) {
+      ierr = this->m_IncStateVariable->RestoreArray(); CHKERRQ(ierr);
+    }
     ierr = this->m_StateVariable->RestoreArray(); CHKERRQ(ierr);
     ierr = this->m_ReferenceImage->RestoreArray(); CHKERRQ(ierr);
 

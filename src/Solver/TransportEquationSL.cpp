@@ -135,6 +135,11 @@ PetscErrorCode TransportEquationSL::ComputeGradientState (bool V0, bool grad, bo
   PetscFunctionBegin;
   
   this->m_Opt->Enter(__func__);
+
+  bool update = update_grad || update_gradx;
+
+  ZeitGeist_define(PRECOMPUTE);
+  if (update) ZeitGeist_tick(PRECOMPUTE);
   
   nt = this->m_Opt->m_Domain.nt;
   nc = this->m_Opt->m_Domain.nc;
@@ -210,6 +215,7 @@ PetscErrorCode TransportEquationSL::ComputeGradientState (bool V0, bool grad, bo
       }
     }
 
+    if(update) ZeitGeist_tock(PRECOMPUTE);
     
     this->m_Opt->Exit(__func__);
 
@@ -316,7 +322,6 @@ PetscErrorCode TransportEquationSL::SolveAdjointProblem() {
     ierr = this->m_VelocityField->IsZero(VelocityIsZero); CHKERRQ(ierr);
     
     ierr = this->ComputeGradientState(VelocityIsZero, true, false); CHKERRQ(ierr);
-    
     if (VelocityIsZero) {
         ierr = SuperClass::SolveAdjointProblem(); CHKERRQ(ierr);
     } else {
@@ -336,6 +341,7 @@ PetscErrorCode TransportEquationSL::SolveAdjointEquation() {
     const ScalarType *pM = nullptr;
     IntType nc, nt, ll, llnext;
     TransportKernelAdjointSL kernel;
+    ScalarType base_scale;
     bool fullnewton = false;
 
     PetscFunctionBegin;
@@ -345,7 +351,7 @@ PetscErrorCode TransportEquationSL::SolveAdjointEquation() {
     nc = this->m_Opt->m_Domain.nc;
     kernel.nl = this->m_Opt->m_Domain.nl;
     kernel.ht = this->m_Opt->GetTimeStepSize();
-    kernel.scale = kernel.ht/static_cast<ScalarType>(nc);
+    base_scale = kernel.ht/static_cast<ScalarType>(nc);
 
     ierr = Assert(this->m_StateVariable != nullptr, "null pointer"); CHKERRQ(ierr);
     ierr = Assert(this->m_AdjointVariable != nullptr, "null pointer"); CHKERRQ(ierr);
@@ -395,7 +401,14 @@ PetscErrorCode TransportEquationSL::SolveAdjointEquation() {
     } else {
       ll = 0; llnext = 0;
     }
-    kernel.scale *= 0.5;
+    
+    //base_scale *= static_cast<ScalarType>(nt/4);
+    /*base_scale = 0.25/static_cast<ScalarType>(nc);
+    IntType nj = nt/4;
+    IntType l = 0;
+    const ScalarType w[] = {14./45., 64./45., 24./45., 64./45., 14./45.};*/
+    
+    kernel.scale = base_scale/2.;
     // compute body force for last time point t = 0 (i.e., for j = nt)
     for (IntType k = 0; k < nc; ++k) {  // for all image components
       ierr = this->m_AdjointVariable->GetArrayReadWrite(kernel.pL, k, ll); CHKERRQ(ierr);
@@ -408,13 +421,14 @@ PetscErrorCode TransportEquationSL::SolveAdjointEquation() {
         ierr = this->m_Differentiation->Gradient(kernel.pGm, pM); CHKERRQ(ierr);
       }
       
+      //kernel.scale = w[l++]*base_scale;
       ierr = kernel.ComputeBodyForcePart0(); CHKERRQ(ierr);
       
       if (this->m_GradientState) {
         ierr = this->m_GradientState[nt*nc + k]->RestoreArrays(); CHKERRQ(ierr);
       }
     }
-    kernel.scale *= 2.0;
+    kernel.scale = base_scale;
     
     // perform numerical time integration for adjoint variable and
     // add up body force
@@ -424,10 +438,13 @@ PetscErrorCode TransportEquationSL::SolveAdjointEquation() {
         } else {
             ll = 0; llnext = 0;
         }
+        
+        //if (j%2 == 0) kernel.scale = 4. * base_scale/3.;
+        //else kernel.scale = 2. * base_scale/3.;
 
         // scaling for trapezoidal rule (for body force)
         //if (j == 0) kernel.scale *= 0.5;
-        if (j == nt-1) kernel.scale *= 0.5;
+        if (j == nt-1) kernel.scale = base_scale/2.;
         for (IntType k = 0; k < nc; ++k) {
             ierr = this->m_AdjointVariable->GetArrayReadWrite(kernel.pL, k, ll); CHKERRQ(ierr);
             ierr = this->m_AdjointVariable->GetArrayReadWrite(kernel.pLnext, k, llnext); CHKERRQ(ierr);
@@ -439,19 +456,29 @@ PetscErrorCode TransportEquationSL::SolveAdjointEquation() {
 
             // compute gradient of m (for body force)
             if (this->m_GradientState) {
-              //ierr = this->m_GradientState[(nt-j)*nc + k]->GetArraysReadWrite(kernel.pGm); CHKERRQ(ierr);
               ierr = this->m_GradientState[(nt-j-1)*nc + k]->GetArraysReadWrite(kernel.pGm); CHKERRQ(ierr);
+              //ierr = this->m_GradientState[nt*nc + k]->GetArraysReadWrite(kernel.pGm); CHKERRQ(ierr);
+              //ierr = this->m_GradientState[k]->GetArraysReadWrite(kernel.pGm1); CHKERRQ(ierr);
             } else {
               ierr = this->m_StateVariable->GetArrayRead(pM, k, nt-j-1); CHKERRQ(ierr);
               ierr = this->m_Differentiation->Gradient(kernel.pGm, pM); CHKERRQ(ierr);
             }
             
             // compute \lambda(x,t^{j+1}) and bodyforce
-            ierr = kernel.ComputeBodyForcePart1b(); CHKERRQ(ierr);
+            //if ((j+1)%static_cast<IntType>(nt/2) == 0) {
+            //if (j+1 == nj*l) {
+            //  kernel.scale = w[l++]*base_scale;
+            //if (j == nt-1) {
+              ierr = kernel.ComputeBodyForcePart1b(); CHKERRQ(ierr);
+            //} else {
+            //  ierr = kernel.ComputeBodyForcePart1c(); CHKERRQ(ierr);
+            //}
+            //ierr = kernel.ComputeBodyForcePart1_int(static_cast<ScalarType>(j+1)*kernel.ht); CHKERRQ(ierr);
             
             if (this->m_GradientState) {
-              //ierr = this->m_GradientState[(nt-j)*nc + k]->RestoreArrays(); CHKERRQ(ierr);
               ierr = this->m_GradientState[(nt-j-1)*nc + k]->RestoreArrays(); CHKERRQ(ierr);
+              //ierr = this->m_GradientState[nt*nc + k]->RestoreArrays(); CHKERRQ(ierr);
+              //ierr = this->m_GradientState[k]->RestoreArrays(); CHKERRQ(ierr);
             }
         }
         // trapezoidal rule (revert scaling; for body force)
@@ -548,8 +575,10 @@ PetscErrorCode TransportEquationSL::SolveIncForwardProblem() {
     if (!this->m_GradientState) {
       ierr = this->m_WorkVecField[2]->GetArraysWrite(kernel.pGm); CHKERRQ(ierr);
     }
-    if (!this->m_GradientXState) {
-      ierr = this->m_WorkVecField[0]->GetArraysWrite(kernel.pGmx); CHKERRQ(ierr);
+    if (!this->m_Opt->m_PDESolver.fastpde) {
+      if (!this->m_GradientXState) {
+        ierr = this->m_WorkVecField[0]->GetArraysWrite(kernel.pGmx); CHKERRQ(ierr);
+      }
     }
 
     ierr = this->m_SemiLagrangianMethod->Interpolate(this->m_WorkVecField[1], this->m_IncVelocityField, "state"); CHKERRQ(ierr);
@@ -561,8 +590,8 @@ PetscErrorCode TransportEquationSL::SolveIncForwardProblem() {
 
     for (IntType k = 0; k < nc; ++k) {  // for all image components
       if (this->m_GradientState) {
-        ierr = this->m_GradientState[k]->GetArraysReadWrite(kernel.pGm); CHKERRQ(ierr);
-      } else {
+          ierr = this->m_GradientState[k]->GetArraysReadWrite(kernel.pGm); CHKERRQ(ierr);
+      } else if (!this->m_Opt->m_PDESolver.fastpde) {
         ierr = this->m_StateVariable->GetArrayRead(pM, k, 0, 0); CHKERRQ(ierr);
         ierr = this->m_Differentiation->Gradient(kernel.pGm, pM); CHKERRQ(ierr);
       }
@@ -580,11 +609,15 @@ PetscErrorCode TransportEquationSL::SolveIncForwardProblem() {
           ierr = this->m_SemiLagrangianMethod->Interpolate(kernel.pMtilde, pMtilde, "state"); CHKERRQ(ierr);
           // compute gradient for state variable
           //ierr = this->m_Differentiation->Gradient(kernel.pGm, pM); CHKERRQ(ierr);
-
-          if (this->m_GradientXState) {
-            ierr = this->m_GradientXState[j*nc + k]->GetArraysReadWrite(kernel.pGmx); CHKERRQ(ierr);
-          } else {
-            ierr = this->m_SemiLagrangianMethod->Interpolate(kernel.pGmx[0], kernel.pGmx[1], kernel.pGmx[2], kernel.pGm[0], kernel.pGm[1], kernel.pGm[2], "state"); CHKERRQ(ierr);
+          
+          if (!this->m_Opt->m_PDESolver.fastpde) {
+            if (this->m_GradientXState) {
+              ierr = this->m_GradientXState[j*nc + k]->GetArraysReadWrite(kernel.pGmx); CHKERRQ(ierr);
+            } else {
+              //ierr = this->m_StateVariable->GetArrayRead(pM, k, j, 0); CHKERRQ(ierr);
+              //ierr = this->m_Differentiation->Gradient(kernel.pGmx, pMint); CHKERRQ(ierr);
+              ierr = this->m_SemiLagrangianMethod->Interpolate(kernel.pGmx[0], kernel.pGmx[1], kernel.pGmx[2], kernel.pGm[0], kernel.pGm[1], kernel.pGm[2], "state"); CHKERRQ(ierr);
+            }
           }
           
           // first part of time integration
@@ -601,9 +634,14 @@ PetscErrorCode TransportEquationSL::SolveIncForwardProblem() {
 
           // second part of time integration
           //ierr = kernel.TimeIntegrationPart2(); CHKERRQ(ierr);
+          if (this->m_Opt->m_PDESolver.fastpde) {
+            kernel.pGmx[0] = kernel.pGm[0];
+            kernel.pGmx[1] = kernel.pGm[1];
+            kernel.pGmx[2] = kernel.pGm[2];
+          }
           ierr = kernel.TimeIntegrationAll(); CHKERRQ(ierr);
           
-          if (this->m_GradientXState) {
+          if (!this->m_Opt->m_PDESolver.fastpde && this->m_GradientXState) {
             ierr = this->m_GradientXState[j*nc + k]->RestoreArrays(); CHKERRQ(ierr);
           }
       } // for all time points
@@ -617,8 +655,10 @@ PetscErrorCode TransportEquationSL::SolveIncForwardProblem() {
       ierr = this->m_WorkVecField[2]->RestoreArrays(); CHKERRQ(ierr);
       ierr = this->m_StateVariable->RestoreArray(); CHKERRQ(ierr);
     }
-    if (!this->m_GradientXState) {
-      ierr = this->m_WorkVecField[0]->RestoreArrays(); CHKERRQ(ierr);
+    if (!this->m_Opt->m_PDESolver.fastpde) {
+      if (!this->m_GradientXState) {
+        ierr = this->m_WorkVecField[0]->RestoreArrays(); CHKERRQ(ierr);
+      }
     }
     ierr = this->m_WorkVecField[1]->RestoreArrays(); CHKERRQ(ierr);
     ierr = this->m_IncStateVariable->RestoreArray(); CHKERRQ(ierr);
@@ -668,6 +708,7 @@ PetscErrorCode TransportEquationSL::SolveIncAdjointEquationGN() {
     const ScalarType *pM = nullptr;
     TransportKernelAdjointSL kernel;
     IntType nt, nc;
+    ScalarType base_scale;
     PetscFunctionBegin;
     
     this->m_Opt->Enter(__func__);
@@ -687,7 +728,7 @@ PetscErrorCode TransportEquationSL::SolveIncAdjointEquationGN() {
     nc = this->m_Opt->m_Domain.nc;
     kernel.nl = this->m_Opt->m_Domain.nl;
     kernel.ht = this->m_Opt->GetTimeStepSize();
-    kernel.scale = kernel.ht/static_cast<ScalarType>(nc);
+    base_scale = kernel.ht/static_cast<ScalarType>(nc);
 
     if (this->m_SemiLagrangianMethod == nullptr) {
         ierr = AllocateOnce(this->m_SemiLagrangianMethod, this->m_Opt); CHKERRQ(ierr);
@@ -727,8 +768,14 @@ PetscErrorCode TransportEquationSL::SolveIncAdjointEquationGN() {
     if (!this->m_GradientState) {
       ierr = this->m_WorkVecField[0]->GetArraysWrite(kernel.pGm); CHKERRQ(ierr);
     }
-
-    kernel.scale *= 0.5;
+    
+    //base_scale *= static_cast<ScalarType>(nt/4);
+    /*base_scale = 0.25/static_cast<ScalarType>(nc);
+    IntType nj = nt/4;
+    IntType l = 0;
+    const ScalarType w[] = {14./45., 64./45., 24./45., 64./45., 14./45.};*/
+    
+    kernel.scale = base_scale/2.;
     // initialize work vec field
     //ierr = this->m_WorkVecField[1]->SetValue(0.0); CHKERRQ(ierr);
     ierr = this->m_WorkVecField[1]->GetArraysReadWrite(kernel.pB); CHKERRQ(ierr);
@@ -742,20 +789,26 @@ PetscErrorCode TransportEquationSL::SolveIncAdjointEquationGN() {
           ierr = this->m_GradientState[nt*nc + k]->GetArraysReadWrite(kernel.pGm); CHKERRQ(ierr);
         } else {
           ierr = this->m_StateVariable->GetArrayRead(pM, k, nt); CHKERRQ(ierr);
-          ierr = this->m_Differentiation->Gradient(kernel.pGm,pM); CHKERRQ(ierr);
+          ierr = this->m_Differentiation->Gradient(kernel.pGm, pM); CHKERRQ(ierr);
         }
         
+  
+        //kernel.scale = w[l++]*base_scale;
         ierr = kernel.ComputeBodyForcePart0(); CHKERRQ(ierr);
         
         if (this->m_GradientState) {
           ierr = this->m_GradientState[nt*nc + k]->RestoreArrays();
         }
     }
-    kernel.scale *= 2.0;
-    
+    kernel.scale = base_scale;
+        
     for (IntType j = 0; j < nt; ++j) {
         //if (j == 0) kernel.scale *= 0.5;
-        if (j == nt-1) kernel.scale *= 0.5;
+        
+        //if (j%2 == 0) kernel.scale = 4. * base_scale/3.;
+        //else kernel.scale = 2. * base_scale/3.;
+        
+        if (j == nt-1) kernel.scale = base_scale/2.;
         for (IntType k = 0; k < nc; ++k) {
             ierr = this->m_IncAdjointVariable->GetArrayReadWrite(kernel.pL, k); CHKERRQ(ierr);
             //if (!this->m_GradientState) {
@@ -776,7 +829,13 @@ PetscErrorCode TransportEquationSL::SolveIncAdjointEquationGN() {
             }
             
             // compute body force
-            ierr = kernel.ComputeBodyForcePart1b();
+            //if ((j+1)%static_cast<IntType>(nt/4) == 0) {
+            //if (j+1 == nj*l) {
+            //  kernel.scale = w[l++]*base_scale;
+              ierr = kernel.ComputeBodyForcePart1b(); CHKERRQ(ierr);
+            //} else {
+            //  ierr = kernel.ComputeBodyForcePart1c(); CHKERRQ(ierr);
+            //}
             
             if (this->m_GradientState) {
               ierr = this->m_GradientState[(nt-j-1)*nc + k]->RestoreArrays();

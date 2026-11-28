@@ -28,11 +28,13 @@ namespace reg {
 struct TransportKernelAdjointSL {
   ScalarType *pB[3];
   ScalarType *pGm[3];
+  ScalarType *pGm1[3];
   ScalarType *pDivV;
   ScalarType *pDivVx;
   ScalarType *pL;
   ScalarType *pLnext;
   ScalarType *pLx;
+  const ScalarType *pM;
   
   ScalarType scale;
   ScalarType ht;
@@ -41,6 +43,8 @@ struct TransportKernelAdjointSL {
   
   PetscErrorCode ComputeBodyForcePart1();
   PetscErrorCode ComputeBodyForcePart1b();
+  PetscErrorCode ComputeBodyForcePart1c();
+  PetscErrorCode ComputeBodyForcePart1_int(ScalarType);
   PetscErrorCode ComputeDiv();
   PetscErrorCode ComputeBodyForcePart2();
   PetscErrorCode ComputeBodyForcePart0();

@@ -7,6 +7,16 @@
 
 %include "std_string.i"
 %include "std_vector.i"
+%include "exception.i"
+
+// C++ exceptions (e.g., invalid options in setParameters) become Python ValueErrors
+%exception {
+  try {
+    $action
+  } catch (const std::exception& e) {
+    SWIG_exception(SWIG_ValueError, e.what());
+  }
+}
 
 namespace std {
   %template(StringStringMap) vector<string>;

@@ -27,7 +27,7 @@ namespace reg {
 using KernelUtils::KernelCallGPU;
 using KernelUtils::ReductionKernelCallGPU;
 
-PetscErrorCode H0PrecondKernel::gMgMT2 () {
+/*PetscErrorCode H0PrecondKernel::gMgMT2 () {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
   
@@ -62,7 +62,7 @@ PetscErrorCode H0PrecondKernel::pTAp2 (ScalarType &res) {
                                           diag); CHKERRQ(ierr);
     
   PetscFunctionReturn(ierr);
-}
+}*/
 
 PetscErrorCode H0PrecondKernel::gMgMT () {
   PetscErrorCode ierr = 0;
@@ -72,6 +72,26 @@ PetscErrorCode H0PrecondKernel::gMgMT () {
                                  pM[0], pM[1], pM[2], 
                                  pVhat[0], pVhat[1], pVhat[2], 
                                  pGmt[0], pGmt[1], pGmt[2]); CHKERRQ(ierr);
+    
+  PetscFunctionReturn(ierr);
+}
+PetscErrorCode H0PrecondKernel::gMgMT (ScalarType scale, bool add) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+  
+  if (add) {
+    ierr = KernelCallGPU<H0KernelgMgMT<true> >(nl, 
+                                              pM[0], pM[1], pM[2], 
+                                              pVhat[0], pVhat[1], pVhat[2], 
+                                              pGmt[0], pGmt[1], pGmt[2],
+                                              scale); CHKERRQ(ierr);
+  } else {
+    ierr = KernelCallGPU<H0KernelgMgMT<false> >(nl, 
+                                               pM[0], pM[1], pM[2], 
+                                               pVhat[0], pVhat[1], pVhat[2], 
+                                               pGmt[0], pGmt[1], pGmt[2],
+                                               scale); CHKERRQ(ierr);
+  }
     
   PetscFunctionReturn(ierr);
 }

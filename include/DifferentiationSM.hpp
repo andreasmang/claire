@@ -53,18 +53,21 @@ class DifferentiationSM : public Differentiation {
     virtual PetscErrorCode Laplacian(ScalarType*, ScalarType*, ScalarType*, const ScalarType*, const ScalarType*, const ScalarType*);
     
     virtual PetscErrorCode Divergence(ScalarType*, const ScalarType*, const ScalarType*, const ScalarType*);
+    virtual PetscErrorCode DivergenceX1(Vec, const Vec);
     
     virtual PetscErrorCode RegLapModOp(VecField*, VecField*, ScalarType);
     virtual PetscErrorCode RegLapOp(VecField*, VecField*, ScalarType, ScalarType=0.0);
     virtual PetscErrorCode RegBiLapOp(VecField*, VecField*, ScalarType, ScalarType=0.0);
     virtual PetscErrorCode RegTriLapOp(VecField*, VecField*, ScalarType, ScalarType=0.0);
     virtual PetscErrorCode InvRegLapOp(VecField*, VecField*, bool, ScalarType, ScalarType=0.0);
+    virtual PetscErrorCode InvRegLapOp(Vec, const Vec, bool, ScalarType, ScalarType=0.0);
     virtual PetscErrorCode InvRegBiLapOp(VecField*, VecField*, bool, ScalarType, ScalarType=0.0);
     virtual PetscErrorCode InvRegTriLapOp(VecField*, VecField*, bool, ScalarType, ScalarType=0.0);
     virtual PetscErrorCode RegTriLapFunc(VecField*, VecField*, ScalarType, ScalarType=0.0);
     
     virtual PetscErrorCode LerayOperator(VecField*, VecField*, ScalarType, ScalarType);
-    virtual PetscErrorCode InvRegLerayOp(VecField*, VecField*, ScalarType, ScalarType, ScalarType);
+    virtual PetscErrorCode LerayLapOperator(ScaField*, ScaField*, ScalarType, ScalarType);
+    virtual PetscErrorCode InvRegLerayOp(VecField*, VecField*, ScalarType, ScalarType, ScalarType, bool);
     
     virtual PetscErrorCode GaussianFilter(ScalarType*, const ScalarType*, const ScalarType*);
     
@@ -81,10 +84,12 @@ class DifferentiationSM : public Differentiation {
     
     PetscErrorCode SetupData(ComplexType* =nullptr, ComplexType* =nullptr, ComplexType* =nullptr);
     
+    PetscErrorCode ComputeForwardFFT(ScaField*);
     PetscErrorCode ComputeForwardFFT(VecField*);
     PetscErrorCode ComputeForwardFFT(const ScalarType*,const ScalarType*,const ScalarType*);
     PetscErrorCode ComputeForwardFFT(const ScalarType*);
     PetscErrorCode ComputeInverseFFT(VecField*);
+    PetscErrorCode ComputeInverseFFT(ScaField*);
     PetscErrorCode ComputeInverseFFT(ScalarType*,ScalarType*,ScalarType*);
     PetscErrorCode ComputeInverseFFT(ScalarType*);
         

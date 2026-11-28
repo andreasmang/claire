@@ -1309,6 +1309,12 @@ PetscErrorCode Logger::WriteKSPLog() {
         n = static_cast<int>(this->m_Log.kspresidual.size());
         for (int i = 0; i < n; ++i) {
             ss << std::scientific << std::right
+#ifdef ZEITGEIST
+               << std::setw(16) << this->m_Log.KSPtimestamp[i]
+               << std::setw(10) << this->m_Log.KSPlevel[i]
+               << std::setw(10) << this->m_Log.KSPGNiter[i]
+               << std::setw(10) << this->m_Log.KSPKiter[i] << "    "
+#endif
                << std::setw(2) << this->m_Log.kspiterations[i]
                << std::setw(20) << this->m_Log.kspresidual[i];
             logwriter << ss.str() << std::endl;
@@ -1352,7 +1358,8 @@ PetscErrorCode Logger::DisplayTimeToSolution() {
     MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
     ierr = PetscPrintf(PETSC_COMM_WORLD, "%s\n", line.c_str()); CHKERRQ(ierr);
 
-    ss  << "computation finished (elapsed cpu time "
+    // T2SEXEC times the optimization solve only (wall clock; setup and I/O excluded)
+    ss  << "computation finished (solver wall-clock time "
         << floor(hours) << " h "
         << floor(minutes) << " m "
         << floor(seconds) << " s "

@@ -71,8 +71,12 @@ class strided_range
 
     typedef typename thrust::iterator_difference<Iterator>::type difference_type;
 
-    struct stride_functor : public thrust::unary_function<difference_type,difference_type>
+    // nested types spelled out instead of deriving from thrust::unary_function (deprecated)
+    struct stride_functor
     {
+        typedef difference_type argument_type;
+        typedef difference_type result_type;
+
         difference_type stride;
 
         stride_functor(difference_type stride)
@@ -178,11 +182,9 @@ Interp3_Plan_GPU::Interp3_Plan_GPU (size_t g_alloc_max, bool cuda_aware) {
   s_request   = nullptr;
   request  = nullptr;
   
-  //query_send = nullptr;
   query_send_offset  = nullptr;
 
   which_proc  = nullptr;
-  f_unordered = nullptr;
   all_f_capacity = 0;
   query_points_send_capacity = 0;
   all_f = nullptr;
@@ -196,7 +198,6 @@ Interp3_Plan_GPU::Interp3_Plan_GPU (size_t g_alloc_max, bool cuda_aware) {
     Eq[i].stypes = nullptr;
     Eq[i].rtypes = nullptr;
     
-    //Eq[i].f_index = nullptr;
     Eq[i].f_index_offset = nullptr;
     Eq[i].num_query_per_proc = nullptr;
   
@@ -298,23 +299,20 @@ Interp3_Plan_GPU::~Interp3_Plan_GPU ()
   reg::FreeArray(this->data_dofs);
   if (!query_send.get()) {
     thrust::device_free(query_send);
-    //query_send = nullptr;
   }
   reg::FreeArray(query_send_offset);
   reg::FreeArray(s_request);
   reg::FreeArray(request);
   reg::FreeMemory(which_proc);
   reg::FreeMemory(all_f);
-  reg::FreeMemory(f_unordered);
   
   for (int i=0; i<numeq; i++) {
     reg::FreeArray(Eq[i].f_index_procs_others_offset);
     reg::FreeArray(Eq[i].f_index_procs_self_offset  );
     reg::FreeArray(Eq[i].f_index_procs_self_sizes   );
     reg::FreeArray(Eq[i].f_index_procs_others_sizes );
-	if (!(Eq[i].f_index).get()) {
-      thrust::device_free(Eq[i].f_index);
-//      Eq[i].f_index = nullptr;
+    if (!(Eq[i].f_index).get()) {
+        thrust::device_free(Eq[i].f_index);
     }
     reg::FreeArray(Eq[i].f_index_offset);
     reg::FreeArray(Eq[i].num_query_per_proc);
@@ -322,12 +320,6 @@ Interp3_Plan_GPU::~Interp3_Plan_GPU ()
     reg::FreeMemory(Eq[i].xq1);
     reg::FreeMemory(Eq[i].xq2);
     reg::FreeMemory(Eq[i].xq3);
-		for (int ver = 0; ver < nplans_; ++ver) {
-      for (int j = 0; j < nprocs; ++j) {
-        MPI_Type_free(&Eq[i].stypes[j+ver*nprocs]);
-        MPI_Type_free(&Eq[i].rtypes[j+ver*nprocs]);
-      }
-    }
     reg::FreeArray(Eq[i].stypes);
     reg::FreeArray(Eq[i].rtypes);
   }
@@ -394,7 +386,10 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
     h[2]=1./N_reg[2];
     
     // Enforce periodicity // write kernel for this
+    ZeitGeist_define(INTERPOL_MISC);
+    ZeitGeist_tick(INTERPOL_MISC);
     enforcePeriodicity(query_points_x, query_points_y, query_points_z, h, N_pts);
+    ZeitGeist_tock(INTERPOL_MISC);
     
     // Compute the start and end coordinates that this processor owns
     ScalarType iX0[3],iX1[3];
@@ -418,6 +413,8 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
     // This is necessary because when we want to compute dproc0 and dproc1 we have to divide by
     // the max isize. If the proc grid is unbalanced, the last proc's isize will be different
     // than others. With this approach we always use the right isize0 for all procs.
+    ZeitGeist_define(INTERPOL_MISC1);
+    ZeitGeist_tick(INTERPOL_MISC1);
     int isize0=std::ceil(N_reg[0]*1./c_dims[0]);
     int isize1=std::ceil(N_reg[1]*1./c_dims[1]);
     
@@ -469,6 +466,7 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
       }
     }
     timings[3]+=+MPI_Wtime();
+    ZeitGeist_tock(INTERPOL_MISC1);
     
 
     // Now we need to send the query_points that land onto other processor's domain.
@@ -477,7 +475,8 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
     // how much data it should receive. This is a necessary information both for the MPI
     // command as well as memory allocation for received data.
     // So we first do an alltoall to get the Eq[id].f_index[proc].size from all processes.
-
+    ZeitGeist_define(INTERPOL_COMM);
+    ZeitGeist_tick(INTERPOL_COMM);
     for (int proc=0;proc<nprocs;proc++) {
         Eq[id].f_index_procs_self_sizes[proc]=Eq[id].num_query_per_proc[proc];
     }
@@ -486,11 +485,14 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
         Eq[id].f_index_procs_others_sizes,1, MPI_INT,
         c_comm);
     timings[0]+=+MPI_Wtime();
+    ZeitGeist_tock(INTERPOL_COMM);
 
     // Now we need to allocate memory for the receiving buffer of all query
     // points including ours. This is simply done by looping through
     // Eq[id].f_index_procs_others_sizes and adding up all the sizes.
     // Note that we would also need to know the offsets.
+    ZeitGeist_define(INTERPOL_MEMALLOC);
+    ZeitGeist_tick(INTERPOL_MEMALLOC);
     Eq[id].f_index_procs_others_offset[0]=0;
     Eq[id].f_index_procs_self_offset[0]=0;
     for (int proc=0;proc<nprocs;++proc) {
@@ -503,14 +505,14 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
     }
     Eq[id].total_query_points=Eq[id].all_query_points_allocation/COORD_DIM;
     
-  // This if condition is to allow multiple calls to scatter fucntion with different query points
-  // without having to create a new plan
-  if(Eq[id].scatter_baked && Eq[id].total_query_points > Eq[id].query_points_recv_capacity) {
-    // Modify the max memory estimate by increasing neighbour query width by 1 until the requrement is reached
-    while (Eq[id].total_query_points > Eq[id].query_points_recv_capacity) {
-      Eq[id].neighbour_query_recv_width++;
-      Eq[id].query_points_recv_capacity = get_query_recv_max_capacity(isize, Eq[id].neighbour_query_recv_width);
-    }
+    // This if condition is to allow multiple calls to scatter fucntion with different query points
+    // without having to create a new plan
+    if(Eq[id].scatter_baked && Eq[id].total_query_points > Eq[id].query_points_recv_capacity) {
+      // Modify the max memory estimate by increasing neighbour query width by 1 until the requrement is reached
+      while (Eq[id].total_query_points > Eq[id].query_points_recv_capacity) {
+        Eq[id].neighbour_query_recv_width++;
+        Eq[id].query_points_recv_capacity = get_query_recv_max_capacity(isize, Eq[id].neighbour_query_recv_width);
+      }
 
     reg::FreeMemory(Eq[id].all_query_points);
     reg::AllocateMemoryOnce(Eq[id].all_query_points, Eq[id].query_points_recv_capacity*COORD_DIM*sizeof(ScalarType) );
@@ -574,7 +576,9 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
                       is_equal(proc));
     }
   }
+      ZeitGeist_tock(INTERPOL_MEMALLOC);
 
+    ZeitGeist_tick(INTERPOL_COMM);
     // Now perform the allotall to send/recv query_points
     timings[0]+=-MPI_Wtime();
     int dst_r,dst_s;
@@ -604,8 +608,12 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
         MPI_Wait(&s_request[proc], &ierr);
     }
     timings[0]+=+MPI_Wtime();
-  }
+    ZeitGeist_tock(INTERPOL_COMM);
 
+  }
+  
+  ZeitGeist_define(INTERPOL_MISC2);
+  ZeitGeist_tick(INTERPOL_MISC2);
   for(int ver = 0; ver < nplans_; ++ver) {
     for (int i = 0; i < nprocs; ++i) {
       MPI_Type_vector(data_dofs[ver], Eq[id].f_index_procs_self_sizes[i], N_pts, MPI_T, &Eq[id].rtypes[i+ver*nprocs]);
@@ -623,6 +631,7 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
   timings[3]+=-MPI_Wtime();
   normalizeQueryPoints(Eq[id].xq1, Eq[id].xq2, Eq[id].xq3, Eq[id].all_query_points, Eq[id].total_query_points, isize, N_reg, proc_coord, g_size);
   timings[3]+=+MPI_Wtime();
+  ZeitGeist_tock(INTERPOL_MISC2);
   
   Eq[id].scatter_baked=true;
   return;
@@ -684,12 +693,12 @@ void Interp3_Plan_GPU::interpolate( ScalarType* f_ghost, // ghost padded regular
   if (verbose) {
     PetscPrintf(PETSC_COMM_WORLD,"\ng_alloc_max = %zu", g_alloc_max);
     PetscPrintf(PETSC_COMM_WORLD,"\ndata_dof = %d", data_dofs[version]);
-    PetscPrintf(PETSC_COMM_WORLD,"\nisize_g[0] = %d", isize_g[0]);
-    PetscPrintf(PETSC_COMM_WORLD,"\nisize_g[1] = %d", isize_g[1]);
-    PetscPrintf(PETSC_COMM_WORLD,"\nisize_g[2] = %d", isize_g[2]);
+    PetscPrintf(PETSC_COMM_WORLD,"\nisize_g[0] = %ld", static_cast<long>(isize_g[0]));
+    PetscPrintf(PETSC_COMM_WORLD,"\nisize_g[1] = %ld", static_cast<long>(isize_g[1]));
+    PetscPrintf(PETSC_COMM_WORLD,"\nisize_g[2] = %ld", static_cast<long>(isize_g[2]));
     PetscPrintf(PETSC_COMM_WORLD,"\nipoder = %d", iporder);
-    PetscPrintf(PETSC_COMM_WORLD,"\nEq[id].total_query_points = %d", Eq[id].total_query_points);
-    PetscPrintf(PETSC_COMM_WORLD,"\nnlghost = %d\n", nlghost);
+    PetscPrintf(PETSC_COMM_WORLD,"\nEq[id].total_query_points = %zu", static_cast<size_t>(Eq[id].total_query_points));
+    PetscPrintf(PETSC_COMM_WORLD,"\nnlghost = %ld\n", static_cast<long>(nlghost));
     PetscPrintf(PETSC_COMM_WORLD, "max ghost ");
     print_norm(f_ghost, data_dofs[version]*nlghost);
     PetscPrintf(PETSC_COMM_WORLD, "max all query ");
@@ -708,6 +717,8 @@ void Interp3_Plan_GPU::interpolate( ScalarType* f_ghost, // ghost padded regular
   const ScalarType* xq[3] = {Eq[id].all_query_points};
 #endif
 
+  ZeitGeist_define(INTERPOL_EXEC);
+  ZeitGeist_tick(INTERPOL_EXEC);
   // compute the interpolation on the GPU
   double interp_kernel_time = -MPI_Wtime();
   if (data_dofs[version] == 3) 
@@ -726,6 +737,7 @@ void Interp3_Plan_GPU::interpolate( ScalarType* f_ghost, // ghost padded regular
                 tmp1, tmp2, isize_g, static_cast<long int>(Eq[id].total_query_points), yi_tex, 
                 iporder, interp_time);
   interp_kernel_time += MPI_Wtime();
+  ZeitGeist_tock(INTERPOL_EXEC);
   
   if (verbose) {
     reg::DbgMsgCall("interpolation kernel executed");
@@ -736,6 +748,8 @@ void Interp3_Plan_GPU::interpolate( ScalarType* f_ghost, // ghost padded regular
   // f_unordered needs to be of size nl==N_pts, and f_ghost has nlghost>nl memory, reuse memory
   ScalarType* f_unordered_ptr = f_ghost;
 
+  ZeitGeist_define(INTERPOL_COMM);
+  ZeitGeist_tick(INTERPOL_COMM);
   // Now we have to do an alltoall to distribute the interpolated data from Eq[id].all_f to f_unordered
   int dst_r,dst_s;
   for (int i=0;i<nprocs;++i) {
@@ -769,6 +783,7 @@ void Interp3_Plan_GPU::interpolate( ScalarType* f_ghost, // ghost padded regular
     if(s_request[proc]!=MPI_REQUEST_NULL)
       MPI_Wait(&s_request[proc], &ierr);
   }
+  ZeitGeist_tock(INTERPOL_COMM);
   
   
   if (verbose) {
@@ -777,6 +792,8 @@ void Interp3_Plan_GPU::interpolate( ScalarType* f_ghost, // ghost padded regular
     print_norm(f_unordered_ptr, data_dofs[version]*N_pts);
   }
   
+  ZeitGeist_define(INTERPOL_MISC);
+  ZeitGeist_tick(INTERPOL_MISC);
   int* f_index_ptr;
   // Now copy back f_unordered to query_values in the correct f_index
   for(int dof=0;dof<data_dofs[version]; ++dof) {
@@ -790,6 +807,7 @@ void Interp3_Plan_GPU::interpolate( ScalarType* f_ghost, // ghost padded regular
       }
     }
   }
+  ZeitGeist_tock(INTERPOL_MISC);
 
   if (verbose) {
     PetscPrintf(PETSC_COMM_WORLD, "query_values ");

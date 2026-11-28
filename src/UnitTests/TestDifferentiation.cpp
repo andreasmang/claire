@@ -46,16 +46,24 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
   
   if (rank == 0) std::cout << "starting differentiation unit test" << std::endl;
-  
+
+  // tolerances for the default grid (nx = 32): the 8th-order finite differences are
+  // limited by discretization (baseline 4e-4), the spectral operators by round-off
+  // (baseline <= 4e-6 in single precision)
+  const double tol_fd = 5E-3;
+  const double tol_spectral = RoundoffTol(300);
+
+  Free(m_Opt->m_FFT_coarse.fft);
 #ifdef REG_HAS_CUDA
   printf("rank %2i uses GPU %2i\n", rank, m_Opt->m_gpu_id);
   {
-    FourierTransform fft;
-    fft.fft = nullptr;
-    fft.nx[0] = m_Opt->m_Domain.nx[0];
-    fft.nx[1] = m_Opt->m_Domain.nx[1];
-    fft.nx[2] = m_Opt->m_Domain.nx[2];
-    AllocateOnce(fft.fft, m_Opt, &fft);
+    FourierTransform fft = m_Opt->m_FFT;
+    //fft.fft = nullptr;
+    //fft.nx[0] = m_Opt->m_Domain.nx[0];
+    //fft.nx[1] = m_Opt->m_Domain.nx[1];
+    //fft.nx[2] = m_Opt->m_Domain.nx[2];
+    //fft.fft = m_Opt->m_FFT.fft;
+    //AllocateOnce(fft.fft, m_Opt, &fft);
     ComplexType *spectral;
     ScalarType *real;
     cudaMalloc(&spectral, fft.nalloc);
@@ -76,6 +84,9 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
       fft.fft->FFT_C2R(spectral, real);
       ZeitGeist_tock(FFT_LIB);
     }
+    
+    cudaFree(spectral);
+    cudaFree(real);
   }
 #endif
   
@@ -87,14 +98,16 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   VecField *t = nullptr;
   ScalarType value = 0;
   ScalarType vnorm = 0;
-  
+
   ierr = AllocateOnce(v, m_Opt); CHKERRQ(ierr);
   ierr = AllocateOnce(dv, m_Opt); CHKERRQ(ierr);
   ierr = AllocateOnce(ref, m_Opt); CHKERRQ(ierr);
-  ierr = AllocateOnce(t, m_Opt); CHKERRQ(ierr);
-  
+  //ierr = AllocateOnce(t, m_Opt); CHKERRQ(ierr);
+    
   ierr = AllocateOnce(m_dif, m_Opt); CHKERRQ(ierr);
+#ifdef TEST_FD  
   ierr = AllocateOnce(m_fd, m_Opt); CHKERRQ(ierr);
+#endif
   //m_dif->SetupSpectralData();
   //m_fd->SetupData();
   
@@ -110,22 +123,22 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   ierr = VecAXPY(dv->m_X3, -1., ref->m_X3); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "FD grad_1 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: FD grad_1 error l2", value/(vnorm==0.0?1.:vnorm), tol_fd); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X2, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X2, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "FD grad_2 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: FD grad_2 error l2", value/(vnorm==0.0?1.:vnorm), tol_fd); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X3, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X3, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "FD grad_3 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: FD grad_3 error l2", value/(vnorm==0.0?1.:vnorm), tol_fd); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "FD grad_1 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: FD grad_1 error linf", value/(vnorm==0.0?1.:vnorm), tol_fd); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X2, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X2, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "FD grad_2 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: FD grad_2 error linf", value/(vnorm==0.0?1.:vnorm), tol_fd); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X3, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X3, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "FD grad_3 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: FD grad_3 error linf", value/(vnorm==0.0?1.:vnorm), tol_fd); CHKERRQ(ierr);
 #endif
   MPI_Barrier(PETSC_COMM_WORLD);
   for (int r=0; r<m_Opt->rep; ++r) {
@@ -136,22 +149,22 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   ierr = VecAXPY(dv->m_X3, -1., ref->m_X3); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "grad_1 error l2: " << value/(vnorm==0.0?1.:vnorm) << " ref: " << vnorm << std::endl;
+  ierr = Check("differentiation: grad_1 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X2, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X2, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "grad_2 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: grad_2 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X3, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X3, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "grad_3 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: grad_3 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "grad_1 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: grad_1 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X2, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X2, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "grad_2 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: grad_2 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X3, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X3, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "grad_3 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: grad_3 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
 
   MPI_Barrier(PETSC_COMM_WORLD);
     
@@ -164,10 +177,10 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   ierr = VecAXPY(dv->m_X1, -1., ref->m_X1); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "FD div error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: FD div error l2", value/(vnorm==0.0?1.:vnorm), tol_fd); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "FD div error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: FD div error linf", value/(vnorm==0.0?1.:vnorm), tol_fd); CHKERRQ(ierr);
 #endif
   MPI_Barrier(PETSC_COMM_WORLD);
   for (int r=0; r<m_Opt->rep; ++r) {
@@ -176,10 +189,10 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   ierr = VecAXPY(dv->m_X1, -1., ref->m_X1); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "div error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: div error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "div error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: div error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   
   MPI_Barrier(PETSC_COMM_WORLD);
   if (rank == 0) std::cout << std::endl;
@@ -201,10 +214,10 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   ierr = VecAXPY(dv->m_X1, -1., ref->m_X1); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap scalar error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap scalar error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap scalar linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap scalar linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   
   MPI_Barrier(PETSC_COMM_WORLD);
   if (rank == 0)std::cout << std::endl;
@@ -242,22 +255,22 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   ierr = VecAXPY(dv->m_X3, 1., ref->m_X3); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap vector_1 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap vector_1 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X2, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X2, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap vector_2 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap vector_2 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X3, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X3, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap vector_3 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap vector_3 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap vector_1 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap vector_1 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X2, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X2, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap vector_2 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap vector_2 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X3, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X3, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap vector_3 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap vector_3 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   
   MPI_Barrier(PETSC_COMM_WORLD);
   if (rank == 0)std::cout << std::endl;
@@ -295,22 +308,22 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   ierr = VecAXPY(dv->m_X3, -1., ref->m_X3); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "inv lap vector_1 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: inv lap vector_1 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X2, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X2, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "inv lap vector_2 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: inv lap vector_2 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X3, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X3, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "inv lap vector_3 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: inv lap vector_3 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X1, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "inv lap vector_1 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: inv lap vector_1 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X2, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X2, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "inv lap vector_2 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: inv lap vector_2 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X3, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(dv->m_X3, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "inv lap vector_3 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: inv lap vector_3 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   
   MPI_Barrier(PETSC_COMM_WORLD);
   if (rank == 0)std::cout << std::endl;
@@ -325,22 +338,22 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   ierr = VecAXPY(v->m_X3, -1., ref->m_X3); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(v->m_X1, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap inv lap vector_1 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap inv lap vector_1 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X2, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(v->m_X2, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap inv lap vector_2 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap inv lap vector_2 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X3, NORM_2, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(v->m_X3, NORM_2, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap inv lap vector_3 error l2: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap inv lap vector_3 error l2", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X1, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(v->m_X1, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap inv lap vector_1 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap inv lap vector_1 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X2, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(v->m_X2, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap inv lap vector_2 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap inv lap vector_2 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   ierr = VecNorm(ref->m_X3, NORM_INFINITY, &vnorm); CHKERRQ(ierr);
   ierr = VecNorm(v->m_X3, NORM_INFINITY, &value); CHKERRQ(ierr);
-  if (rank == 0) std::cout << "lap inv lap vector_3 error linf: " << value/(vnorm==0.0?1.:vnorm) << std::endl;
+  ierr = Check("differentiation: lap inv lap vector_3 error linf", value/(vnorm==0.0?1.:vnorm), tol_spectral); CHKERRQ(ierr);
   
   MPI_Barrier(PETSC_COMM_WORLD);
 #ifdef SPECTRAL_ANALYSIS
@@ -379,6 +392,134 @@ PetscErrorCode TestDifferentiation(UnitTestOpt *m_Opt) {
   ierr = Free(dv); CHKERRQ(ierr);
   ierr = Free(m_dif); CHKERRQ(ierr);
   ierr = Free(t); CHKERRQ(ierr);
+  
+  PetscFunctionReturn(ierr);
+}
+
+PetscErrorCode TestSpectrum(UnitTestOpt *m_Opt) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+  
+  int rank;
+  MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+  
+  if (rank == 0) std::cout << "starting spectral differentiation unit test" << std::endl;
+  
+  Free(m_Opt->m_FFT_coarse.fft);
+#ifdef REG_HAS_CUDA
+  printf("rank %2i uses GPU %2i\n", rank, m_Opt->m_gpu_id);
+  {
+    FourierTransform fft = m_Opt->m_FFT;
+    ComplexType *spectral;
+    ScalarType *real;
+    cudaMalloc(&spectral, fft.nalloc);
+    cudaMalloc(&real, fft.nalloc);
+    
+    MPI_Barrier(PETSC_COMM_WORLD);
+    for (int r=0; r<m_Opt->rep; ++r) {
+      fft.fft->FFT_R2C(real, spectral);
+      fft.fft->FFT_C2R(spectral, real);
+    }
+    MPI_Barrier(PETSC_COMM_WORLD);
+    
+    for (int r=0; r<m_Opt->rep; ++r) {
+      ZeitGeist_define(FFT_LIB);
+      ZeitGeist_tick(FFT_LIB);
+      fft.fft->FFT_R2C(real, spectral);
+      fft.fft->Scale(spectral, 1./static_cast<ScalarType>(fft.nx[0]*fft.nx[1]*fft.nx[2]));
+      fft.fft->FFT_C2R(spectral, real);
+      ZeitGeist_tock(FFT_LIB);
+    }
+    
+    cudaFree(spectral);
+    cudaFree(real);
+  }
+#endif
+  
+  DifferentiationSM *m_dif = nullptr;
+  DifferentiationFD *m_fd = nullptr;
+  ScaField *x = nullptr;
+  VecField *v = nullptr;
+  VecField *dv = nullptr;
+  ScalarType value = 0;
+  ScalarType vnorm = 0;
+  
+  ierr = AllocateOnce(m_dif, m_Opt); CHKERRQ(ierr);
+  ierr = AllocateOnce(m_fd, m_Opt); CHKERRQ(ierr);
+  //ierr = FreeMemory(m_Opt->m_FFT.fft->m_WorkSpace);
+  //ierr = AllocateMemoryOnce(m_Opt->m_FFT.fft->m_WorkSpace, m_Opt->m_FFT.nalloc);
+
+  ierr = AllocateOnce(x, m_Opt); CHKERRQ(ierr);
+  ierr = AllocateOnce(v, m_Opt, x->m_X,x->m_X,x->m_X); CHKERRQ(ierr);
+  ierr = AllocateOnce(dv, m_Opt); CHKERRQ(ierr);
+  
+  MPI_Barrier(PETSC_COMM_WORLD);
+  
+  int wnq = m_Opt->m_Domain.nx[2]/2;
+  if (m_Opt->m_Domain.nx[1]/2 < wnq) wnq = m_Opt->m_Domain.nx[1]/2;
+  if (m_Opt->m_Domain.nx[0]/2 < wnq) wnq = m_Opt->m_Domain.nx[0]/2;
+  
+  bool print_spectrum = true;
+  double div_l2 = 0;
+  double div2_l2 = 0;
+  double div_min_l2 = 1;
+  double div_max_l2 = 0;
+  double ilap_l2 = 0;
+  double ilap_min_l2 = 1;
+  double ilap_max_l2 = 0;
+  double ilap2_l2 = 0;
+  
+  if (rank == 0 && print_spectrum) std::cout << "w,div_fft,div_fd,invlap\n";
+  for (int w=1; w<wnq; ++w) {
+    ierr = ComputeDiffFunction(v, dv, -w, m_Opt); CHKERRQ(ierr);
+    
+    ierr = m_dif->DivergenceX1(dv->m_X3, v->m_X1); CHKERRQ(ierr); // Div
+    ierr = VecAXPY(dv->m_X3, -1., dv->m_X1); CHKERRQ(ierr);
+    ierr = VecNorm(dv->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
+    ierr = VecNorm(dv->m_X3, NORM_2, &value); CHKERRQ(ierr);
+    value = value/(vnorm==0.0?1.:vnorm);
+    div_l2 += value;
+    div2_l2 += value*value;
+    if (value < div_min_l2) div_min_l2 = value;
+    if (value > div_max_l2) div_max_l2 = value;
+    if (rank == 0 && print_spectrum) std::cout << w << "," << value << ",";
+    
+    ierr = m_fd->DivergenceX1(dv->m_X3, v->m_X1); CHKERRQ(ierr); // Div
+    ierr = VecAXPY(dv->m_X3, -1., dv->m_X1); CHKERRQ(ierr);
+    ierr = VecNorm(dv->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
+    ierr = VecNorm(dv->m_X3, NORM_2, &value); CHKERRQ(ierr);
+    value = value/(vnorm==0.0?1.:vnorm);
+    if (rank == 0 && print_spectrum) std::cout << value << ",";
+    
+    ierr = m_dif->InvRegLapOp(dv->m_X3, dv->m_X2, false, -1.); CHKERRQ(ierr);
+    ierr = VecAXPY(dv->m_X3, -1., v->m_X1); CHKERRQ(ierr);
+    ierr = VecNorm(v->m_X1, NORM_2, &vnorm); CHKERRQ(ierr);
+    ierr = VecNorm(dv->m_X3, NORM_2, &value); CHKERRQ(ierr);
+    value = value/(vnorm==0.0?1.:vnorm);
+    ilap_l2 += value;
+    ilap2_l2 += value*value;
+    if (value < ilap_min_l2) ilap_min_l2 = value;
+    if (value > ilap_max_l2) ilap_max_l2 = value;
+    if (rank == 0 && print_spectrum) std::cout << value << std::endl;
+  }
+  
+  double iN = 1./double(wnq-1);
+  if(rank == 0) {
+    std::cout << "wnq,mean_div,sig_div,min_div,max_div,mean_ilap,sig_ilap,min_ilap,max_ilap\n";
+    std::cout << wnq << "," << iN*div_l2 << ",";
+    std::cout << sqrt(iN*div2_l2 - (iN*div_l2*iN*div_l2)) << "," << div_min_l2 << "," << div_max_l2 << ",";
+    std::cout << iN*ilap_l2 << ",";
+    std::cout << sqrt(iN*ilap2_l2 - (iN*ilap_l2*iN*ilap_l2)) << "," << ilap_min_l2 << "," << ilap_max_l2 << "\n";
+  }
+
+  // spectral operators are exact for these modes up to round-off (baseline <= 3e-6);
+  // the finite-difference column (div_fd) loses accuracy with w by design and is not checked
+  ierr = Check("spectral: divergence, max relative error over w", div_max_l2, RoundoffTol(300)); CHKERRQ(ierr);
+  ierr = Check("spectral: inverse laplacian, max relative error over w", ilap_max_l2, RoundoffTol(300)); CHKERRQ(ierr);
+
+  ierr = Free(v); CHKERRQ(ierr);
+  ierr = Free(dv); CHKERRQ(ierr);
+  ierr = Free(m_dif); CHKERRQ(ierr);
   
   PetscFunctionReturn(ierr);
 }

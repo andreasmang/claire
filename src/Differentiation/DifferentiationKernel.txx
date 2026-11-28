@@ -39,8 +39,9 @@ template<typename FnOp> struct VecFieldKernel {
 
 template<int N> struct NLaplacianFilterKernel {
   template<typename T>
-  KernelOperator (int i, array3_t<T> w, array3_t<T(*)[2]> v, T b0, T tol) {
+  KernelOperator (int i, array3_t<T> w, bool nyquist, array3_t<T(*)[2]> v, T b0, T tol) {
     T regop = b0*pow<N>(-LaplaceNumber(w));
+    if (nyquist) regop = 0;
     
     if (abs(v.x[i][0]) < tol &&  abs(v.x[i][1]) < tol) {
       v.x[i][0] = 0.0; v.x[i][1] = 0.0;
@@ -61,10 +62,11 @@ template<int N> struct NLaplacianFilterKernel {
 };
 
 template<int N> struct NLaplacianModKernel {
-  KernelOperator (int i, real3 w, 
+  KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ComplexType *v2, ComplexType *v3, 
       ScalarType scale, ScalarType b0) {
     ScalarType regop = scale*b0*pow<N>(-LaplaceNumber(w));
+    if(nyquist) regop = 0;
     if (regop == 0.0) regop = scale*b0;
 
     v1[i][0] *= regop; v1[i][1] *= regop;
@@ -76,18 +78,20 @@ template<int N> struct NLaplacianKernel {
   template<typename T> KernelFunction(T) (array3_t<T> w, T b0) {
     return b0*pow<N>(-LaplaceNumber(w));
   }
-  KernelOperator (int i, real3 w, 
+  KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ComplexType *v2, ComplexType *v3, 
       ScalarType b0) {
     ScalarType regop = b0*pow<N>(-LaplaceNumber(w));
+    if (nyquist) regop = 0;
 
     v1[i][0] *= regop; v1[i][1] *= regop;
     v2[i][0] *= regop; v2[i][1] *= regop;
     v3[i][0] *= regop; v3[i][1] *= regop;
   }
-  KernelOperator (int i, real3 w, 
+  KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v, ScalarType b0) {
     ScalarType regop = b0*pow<N>(-LaplaceNumber(w));
+    if (nyquist) regop = 0;
 
     v[i][0] *= regop; v[i][1] *= regop;
   }
@@ -96,10 +100,11 @@ template<int N> struct RelaxedNLaplacianKernel {
   template<typename T> KernelFunction(T) (array3_t<T> w, T b0, T b1) {
     return b0*pow<N>(-LaplaceNumber(w) + b1);
   }
-  KernelOperator (int i, real3 w, 
+  KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ComplexType *v2, ComplexType *v3, 
       ScalarType b0, ScalarType b1) {
     ScalarType regop = b0*pow<N>(-LaplaceNumber(w) + b1);
+    if (nyquist) regop = b0*pow<N>(b1);
 
     v1[i][0] *= regop; v1[i][1] *= regop;
     v2[i][0] *= regop; v2[i][1] *= regop;
@@ -107,7 +112,19 @@ template<int N> struct RelaxedNLaplacianKernel {
   }
 };
 template<int N> struct InverseNLaplacianKernel {
-  KernelOperator (int i, real3 w, 
+  KernelOperator (int i, real3 w, bool nyquist, 
+      ComplexType *v1, ScalarType scale, ScalarType b0) {
+    ScalarType lapik = pow<N>(-LaplaceNumber(w));
+    ScalarType regop;
+    if (lapik == 0.0) lapik = 1.0;
+    regop = scale/(b0*lapik);
+    //if (lapik == 0.0) regop = 0.0;
+    //else regop = scale/(b0*lapik);
+    if (nyquist) regop = 0;
+
+    v1[i][0] *= regop; v1[i][1] *= regop;
+  }
+  KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ComplexType *v2, ComplexType *v3, 
       ScalarType scale, ScalarType b0) {
     ScalarType lapik = pow<N>(-LaplaceNumber(w));
@@ -116,6 +133,7 @@ template<int N> struct InverseNLaplacianKernel {
     regop = scale/(b0*lapik);
     //if (lapik == 0.0) regop = 0.0;
     //else regop = scale/(b0*lapik);
+    if (nyquist) regop = 0;
 
     v1[i][0] *= regop; v1[i][1] *= regop;
     v2[i][0] *= regop; v2[i][1] *= regop;
@@ -123,12 +141,22 @@ template<int N> struct InverseNLaplacianKernel {
   }
 };
 template<int N> struct InverseNLaplacianSqrtKernel {
-  KernelOperator (int i, real3 w, 
+  KernelOperator (int i, real3 w, bool nyquist, 
+      ComplexType *v1, ScalarType scale, ScalarType b0) {
+    ScalarType lapik = pow<N>(-LaplaceNumber(w));
+    if (lapik == 0.0) lapik = 1.0;
+    ScalarType regop = scale/sqrt(b0*lapik);
+    if (nyquist) regop = 0;
+
+    v1[i][0] *= regop; v1[i][1] *= regop;
+  }
+  KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ComplexType *v2, ComplexType *v3,
       ScalarType scale, ScalarType b0) {
     ScalarType lapik = pow<N>(-LaplaceNumber(w));
     if (lapik == 0.0) lapik = 1.0;
     ScalarType regop = scale/sqrt(b0*lapik);
+    if (nyquist) regop = 0;
 
     v1[i][0] *= regop; v1[i][1] *= regop;
     v2[i][0] *= regop; v2[i][1] *= regop;
@@ -136,12 +164,22 @@ template<int N> struct InverseNLaplacianSqrtKernel {
   }
 };
 template<int N> struct RelaxedInverseNLaplacianKernel {
-  KernelOperator (int i, real3 w, 
+  KernelOperator (int i, real3 w, bool nyquist, 
+      ComplexType *v1, ScalarType scale, ScalarType b0, ScalarType b1) {
+    ScalarType lapik = pow<N>(-LaplaceNumber(w) + b1);
+    if (lapik == 0.0) lapik = 1.0;
+    ScalarType regop = scale/(b0*lapik);
+    if (nyquist) regop = 0;
+
+    v1[i][0] *= regop; v1[i][1] *= regop;
+  }
+  KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ComplexType *v2, ComplexType *v3, 
       ScalarType scale, ScalarType b0, ScalarType b1) {
     ScalarType lapik = pow<N>(-LaplaceNumber(w) + b1);
     if (lapik == 0.0) lapik = 1.0;
     ScalarType regop = scale/(b0*lapik);
+    if (nyquist) regop = 0;
 
     v1[i][0] *= regop; v1[i][1] *= regop;
     v2[i][0] *= regop; v2[i][1] *= regop;
@@ -149,12 +187,22 @@ template<int N> struct RelaxedInverseNLaplacianKernel {
   }
 };
 template<int N> struct RelaxedInverseNLaplacianSqrtKernel {
-  KernelOperator (int i, real3 w, 
+  KernelOperator (int i, real3 w, bool nyquist, 
+      ComplexType *v1, ScalarType scale, ScalarType b0, ScalarType b1) {
+    ScalarType lapik = pow<N>(-LaplaceNumber(w) + b1);
+    if (lapik == 0.0) lapik = 1.0;
+    ScalarType regop = scale/sqrt(b0*lapik);
+    if (nyquist) regop = 0;
+
+    v1[i][0] *= regop; v1[i][1] *= regop;
+  }
+  KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ComplexType *v2, ComplexType *v3, 
       ScalarType scale, ScalarType b0, ScalarType b1) {
     ScalarType lapik = pow<N>(-LaplaceNumber(w) + b1);
     if (lapik == 0.0) lapik = 1.0;
     ScalarType regop = scale/sqrt(b0*lapik);
+    if (nyquist) regop = 0;
 
     v1[i][0] *= regop; v1[i][1] *= regop;
     v2[i][0] *= regop; v2[i][1] *= regop;
@@ -164,13 +212,15 @@ template<int N> struct RelaxedInverseNLaplacianSqrtKernel {
 
 // TODO: This is not correct! This is not grad(lap(v)), but diag(grad)*lap(v)
 struct TriLaplacianFunctionalKernel {
-  KernelOperator (int i, real3 w,
+  KernelOperator (int i, real3 w, bool nyquist,
       ComplexType *v1, ComplexType *v2, ComplexType *v3,
       ScalarType b0) {
     ScalarType regop, gradik, lapik, tmp;
     
     // compute laplacian operator
     lapik = LaplaceNumber(w);
+
+    if (nyquist) b0 = 0;
 
     // compute gradient operator
     gradik = w.x;
@@ -206,13 +256,15 @@ struct TriLaplacianFunctionalKernel {
  * be set again after second gradient
  **/
 struct LerayKernel {
-  KernelOperator (int i, real3 w,
+  KernelOperator (int i, real3 w, bool nyquist,
       ComplexType *v1, ComplexType *v2, ComplexType *v3,
       ScalarType scale, ScalarType b0, ScalarType b1) {
     // compute inverse laplacian operator
     ScalarType lapik = LaplaceNumber(w);
 
     ScalarType lapinvik = (lapik == 0.0 ? -1.0 : 1.0/lapik);
+    
+    if (nyquist) scale = 0;
 
     // compute gradient operator
     ScalarType gradik1 = w.x;
@@ -228,10 +280,12 @@ struct LerayKernel {
                              + gradik2*v2[i][0]
                              + gradik3*v3[i][0]);
 
-    // compute M^{-1] = (\beta_v (\beta_w(-\ilap + 1))^{-1} + 1)^{-1}
+    // compute M^{-1} = (\beta_v (\beta_w(-\ilap + 1))^{-1} + 1)^{-1}
     // TODO Note: could be numerical instable due to lapik +- 1
-    ScalarType opik = 1.0/(b1*(-lapik + 1.0));
-    opik = 1.0/(b0*opik + 1.0);
+    //ScalarType opik = 1.0/(b1*(-lapik + 1.0));
+    //opik = 1.0/(b0*opik + 1.0);
+    ScalarType opik = b1*(1.0 - lapik);
+    opik = opik/(b0+opik);
     
     // compute lap^{-1} div(b)
     divVre *= -opik*lapinvik;
@@ -249,13 +303,42 @@ struct LerayKernel {
     v3[i][0] = scale*v3[i][0] - gradik3*divVim;
     v3[i][1] = scale*v3[i][1] + gradik3*divVre;
   }
+  KernelOperator (int i, real3 w, bool nyquist, ComplexType *div,
+      ScalarType scale, ScalarType b0, ScalarType b1) {
+    // compute inverse laplacian operator
+    ScalarType lapik = LaplaceNumber(w);
+
+    ScalarType lapinvik = (lapik == 0.0 ? -1.0 : 1.0/lapik);
+    
+    if (nyquist) scale = 0;
+
+    // compute div(v), note v multiplies by i
+    ScalarType divVre = -scale*div[i][1];
+    ScalarType divVim =  scale*div[i][0];
+
+    // compute M^{-1] = (\beta_v (\beta_w(-\ilap + 1))^{-1} + 1)^{-1}
+    // TODO Note: could be numerical instable due to lapik +- 1
+    //ScalarType opik = 1.0/(b1*(-lapik + 1.0));
+    //opik = 1.0/(b0*opik + 1.0);
+    ScalarType opik = b1*(1.0 - lapik);
+    opik = opik/(b0+opik);
+    
+    // compute lap^{-1} div(b)
+    divVre *= -opik*lapinvik;
+    divVim *= -opik*lapinvik;
+    
+    div[i][0] = - divVim;
+    div[i][1] =   divVre;
+  }
 };
 
 struct GaussianFilterKernel {
-  KernelOperator(int i, real3 w,
+  KernelOperator(int i, real3 w, bool nyquist,
       ComplexType *x, ScalarType c0, ScalarType c1, ScalarType c2, ScalarType scale) {
     ScalarType sik = 0.5*( (w.x*w.x*c0) + (w.y*w.y*c1) + (w.z*w.z*c2) );
     sik = exp(-sik);
+    
+    if (nyquist) scale = 0;
 
     x[i][0] *= scale*sik;
     x[i][1] *= scale*sik;
@@ -263,9 +346,11 @@ struct GaussianFilterKernel {
 };
 
 struct GradientKernel {
-  KernelOperator(int i, real3 w,
+  KernelOperator(int i, real3 w, bool nyquist,
       ComplexType *x1, ComplexType *x2, ComplexType *x3, ScalarType scale) {
     ScalarType mRe, mIm;
+    
+    if (nyquist) scale = 0;
     
     mRe = x1[i][0]*scale;
     mIm = x1[i][1]*scale;
@@ -280,11 +365,13 @@ struct GradientKernel {
 };
 
 struct DivergenceKernel {
-  KernelOperator(int i, real3 w,
+  KernelOperator(int i, real3 w,  bool nyquist,
       ComplexType *x1, ComplexType *x2, ComplexType *x3, ScalarType scale) {
     ScalarType mRe1, mIm1;
     ScalarType mRe2, mIm2;
     ScalarType mRe3, mIm3;
+    
+    if (nyquist) scale = 0;
     
     mRe1 = x1[i][0]*scale;
     mIm1 = x1[i][1]*scale;
@@ -292,6 +379,24 @@ struct DivergenceKernel {
     mIm2 = x2[i][1]*scale;
     mRe3 = x3[i][0]*scale;
     mIm3 = x3[i][1]*scale;
+    
+    x1[i][0] = -w.x*mIm1 -w.y*mIm2 -w.z*mIm3;
+    x1[i][1] =  w.x*mRe1 +w.y*mRe2 +w.z*mRe3;
+  }
+  KernelOperator(int i, real3 w,  bool nyquist,
+      ComplexType *x1, ScalarType scale) {
+    ScalarType mRe1, mIm1;
+    ScalarType mRe2, mIm2;
+    ScalarType mRe3, mIm3;
+    
+    if (nyquist) scale = 0;
+    
+    mRe1 = x1[i][0]*scale;
+    mIm1 = x1[i][1]*scale;
+    mRe2 = x1[i][0]*scale;
+    mIm2 = x1[i][1]*scale;
+    mRe3 = x1[i][0]*scale;
+    mIm3 = x1[i][1]*scale;
     
     x1[i][0] = -w.x*mIm1 -w.y*mIm2 -w.z*mIm3;
     x1[i][1] =  w.x*mRe1 +w.y*mRe2 +w.z*mRe3;

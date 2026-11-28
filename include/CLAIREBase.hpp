@@ -123,6 +123,9 @@ class CLAIREBase : public OptimizationProblem {
         the jacobian of the deformation map */
     PetscErrorCode ComputeDetDefGrad(bool write2file = false, Vec detj = NULL);
 
+    /*! compute determinant of deformation gradient given the velocity field as input */
+    PetscErrorCode ComputeDetDefGrad(VecField*);
+
     /*! compute deformation map */
     PetscErrorCode ComputeDeformationMaps(bool write2file = false);
 
@@ -160,7 +163,7 @@ class CLAIREBase : public OptimizationProblem {
     PetscErrorCode ApplyInvRegularizationOperator(Vec, Vec, bool flag = false);
     
     /*! apply inverse H(v=0) */
-    virtual PetscErrorCode ApplyInvHessian(Vec, Vec, VecField*, bool first=false, bool twolevel=false, Preprocessing *preproc=nullptr) = 0;
+    virtual PetscErrorCode ApplyInvHessian(Vec, Vec, bool first=false, bool twolevel=false) = 0;
     
     virtual PetscErrorCode SymTwoLevelHessMatVec(Vec, Vec) = 0;
 
@@ -179,6 +182,10 @@ class CLAIREBase : public OptimizationProblem {
 
     /*! function that checks bounds in parameter continuation */
     virtual PetscErrorCode CheckBounds(Vec, bool&);
+
+    /*! function to compute high frequency power spectrum in the solution */
+    virtual PetscErrorCode ComputeHighFrequencySpectrum(Vec, bool write2file=false); 
+    virtual PetscErrorCode ComputeHighFrequencySpectrum(VecField*); 
 
     /*! allocate all the memory we need */
     virtual PetscErrorCode InitializeSolver() = 0;
@@ -225,6 +232,7 @@ class CLAIREBase : public OptimizationProblem {
     
     VecField** m_GradientState;   ///< Gradients of the state variable
     VecField** m_GradientXState;   ///< Gradients of the interpolated state variable
+    VecField** m_GradientStateH0;   ///< Gradients of the state variable on the coarse grid
 
     ScaField* m_WorkScaField1;  ///< work scalar field
     ScaField* m_WorkScaField2;  ///< work scalar field

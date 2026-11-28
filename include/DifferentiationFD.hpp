@@ -48,6 +48,8 @@ class DifferentiationFD : public Differentiation {
     virtual PetscErrorCode Laplacian(ScalarType*, ScalarType*, ScalarType*, const ScalarType*, const ScalarType*, const ScalarType*);
     
     virtual PetscErrorCode Divergence(ScalarType*, const ScalarType*, const ScalarType*, const ScalarType*);
+    virtual PetscErrorCode DivergenceX1(Vec, const Vec);
+
     
     // Regularization Operators not implemented for FD
     virtual PetscErrorCode RegLapModOp(VecField*, VecField*, ScalarType);
@@ -61,6 +63,7 @@ class DifferentiationFD : public Differentiation {
     
     // Leray Operator not implemented for FD
     virtual PetscErrorCode LerayOperator(VecField*, VecField*, ScalarType, ScalarType);
+    virtual PetscErrorCode LerayLapOperator(ScaField*, ScaField*, ScalarType, ScalarType);
     
  protected:
     PetscErrorCode Initialize();

@@ -67,6 +67,7 @@ class Optimizer {
     Mat m_MatVec;
     Vec m_Solution; ///< solution vector
     bool m_SolutionAllocated;
+    VecField* m_SolutionField; ///< initial guess (SetInitialGuess); gets the solution after Run()
 };
 
 

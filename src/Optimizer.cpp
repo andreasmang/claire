@@ -84,8 +84,9 @@ PetscErrorCode Optimizer::Initialize(void) {
 
     this->m_KrylovMethod = NULL;
     this->m_OptimizationProblem = NULL;
-    
-    m_SolutionAllocated = false;
+
+    this->m_SolutionAllocated = false;
+    this->m_SolutionField = NULL;
 
     PetscFunctionReturn(ierr);
 }
@@ -112,6 +113,7 @@ PetscErrorCode Optimizer::ClearMemory(void) {
     }
     this->m_Solution = NULL;
     this->m_SolutionAllocated = false;
+    this->m_SolutionField = NULL;
 
     if (this->m_MatVec != NULL) {
         ierr = MatDestroy(&this->m_MatVec); CHKERRQ(ierr);
@@ -131,61 +133,37 @@ PetscErrorCode Optimizer::SetInitialGuess(VecField* x) {
     PetscErrorCode ierr = 0;
     std::stringstream ss;
     ScalarType value;
-    //IntType nlu, ngu;
+    IntType nlu, ngu;
+    PetscInt n;
 
     PetscFunctionBegin;
     this->m_Opt->Enter(__func__);
-    
+
     // the input better is not zero
     ierr = Assert(x != NULL, "null pointer"); CHKERRQ(ierr);
-    
-    ScalarType *ptr;
-    
-    ierr = x->GetRawVector(ptr); CHKERRQ(ierr);
 
-    // compute number of unknowns
-    /*nlu = 3*this->m_Opt->m_Domain.nl;
+    // Tao gets its own solution vector (a copy of x): the registration problem
+    // keeps x as its velocity field and stores in it every point at which it
+    // evaluates the objective. If x were the solution vector of Tao (as it was
+    // before this fix), every trial step of a line search that backtracks would move
+    // the base point of the line search: it evaluated the objective at
+    // x + s, x + 1.5s, x + 1.75s, ... instead of x + s, x + s/2, x + s/4, ...
+    nlu = 3*this->m_Opt->m_Domain.nl;
     ngu = 3*this->m_Opt->m_Domain.ng;
-    if (this->m_Solution == NULL) {
-        nlu = 3*this->m_Opt->m_Domain.nl;
-        ngu = 3*this->m_Opt->m_Domain.ng;
-        ierr = VecCreate(this->m_Solution, nlu, ngu); CHKERRQ(ierr);
-        this->m_SolutionAllocated = true;
-    }*/
-    
     if (this->m_SolutionAllocated) {
-      ierr = x->GetComponents(this->m_Solution); CHKERRQ(ierr);
-    } else {
-      this->m_Solution = x->m_X;
-      /*
-      if (this->m_Solution != NULL) {
-        ierr = VecDestroy(&this->m_Solution); CHKERRQ(ierr);
-        this->m_Solution = NULL;
-        this->m_SolutionAllocated = false;
-      }
-      if (!ptr) {
-        ierr = VecCreate(this->m_Solution, nlu, ngu); CHKERRQ(ierr);
-        ierr = VecSetType(this->m_Solution, VECCUDA); CHKERRQ(ierr);
-        ierr = VecSet(this->m_Solution, 0.0); CHKERRQ(ierr);
-        this->m_SolutionAllocated = true;
-        ierr = x->GetComponents(this->m_Solution); CHKERRQ(ierr);
-      } else {
-#ifdef REG_HAS_CUDA
-        if (this->m_Opt->rank_cnt > 1) {
-          ierr = VecCreateMPICUDAWithArray(PETSC_COMM_WORLD, 1, nlu, ngu, ptr, &this->m_Solution);
-        } else {
-          ierr = VecCreateSeqCUDAWithArray(PETSC_COMM_WORLD, 1, nlu, ptr, &this->m_Solution);
+        ierr = VecGetLocalSize(this->m_Solution, &n); CHKERRQ(ierr);
+        if (static_cast<IntType>(n) != nlu) {
+            ierr = VecDestroy(&this->m_Solution); CHKERRQ(ierr);
+            this->m_SolutionAllocated = false;
         }
-#else
-        if (this->m_Opt->rank_cnt > 1) {
-          ierr = VecCreateMPIWithArray(PETSC_COMM_WORLD, 1, nlu, ngu, ptr, &this->m_Solution);
-        } else {
-          ierr = VecCreateSeqWithArray(PETSC_COMM_WORLD, 1, nlu, ptr, &this->m_Solution);
-        }
-#endif
-      }
-      */
     }
+    if (!this->m_SolutionAllocated) {
+        this->m_Solution = NULL;
+        ierr = VecCreate(this->m_Solution, nlu, ngu); CHKERRQ(ierr);
+        this->m_SolutionAllocated = true;
+    }
+    ierr = x->GetComponents(this->m_Solution); CHKERRQ(ierr);
+    this->m_SolutionField = x;  ///< gets the solution after Run()
 
     if (this->m_Opt->m_Verbosity > 1) {
         x->DebugInfo("inital guess input", __LINE__, __FILE__);
@@ -224,7 +202,12 @@ PetscErrorCode Optimizer::SetInitialGuess() {
     }
 
     // parse initial guess to tao
+
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    ierr = TaoSetSolution(this->m_Tao, this->m_Solution); CHKERRQ(ierr);
+#else
     ierr = TaoSetInitialVector(this->m_Tao, this->m_Solution); CHKERRQ(ierr);
+#endif
 
     this->m_Opt->Exit(__func__);
 
@@ -284,6 +267,9 @@ PetscErrorCode Optimizer::SetupTao() {
     ScalarType gatol, grtol, gttol, reltol, abstol, divtol;
     IntType maxit;
     void* optprob;
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    Vec g = NULL;
+#endif
     PC preconditioner;
     TaoLineSearch linesearch;
     PetscFunctionBegin;
@@ -427,13 +413,32 @@ PetscErrorCode Optimizer::SetupTao() {
     optprob = reinterpret_cast<void*>(this->m_OptimizationProblem);
 
     // set the routine to evaluate the objective and compute the gradient
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    ierr = TaoSetObjective(this->m_Tao, EvaluateObjective, optprob); CHKERRQ(ierr);
+#else
     ierr = TaoSetObjectiveRoutine(this->m_Tao, EvaluateObjective, optprob); CHKERRQ(ierr);
+#endif
+
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    ierr = TaoSetGradient(this->m_Tao, g, EvaluateGradient, optprob); CHKERRQ(ierr);
+#else
     ierr = TaoSetGradientRoutine(this->m_Tao, EvaluateGradient, optprob); CHKERRQ(ierr);
+#endif
+
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    ierr = TaoSetObjectiveAndGradient(this->m_Tao, g, EvaluateObjectiveGradient, optprob); CHKERRQ(ierr);
+#else
     ierr = TaoSetObjectiveAndGradientRoutine(this->m_Tao, EvaluateObjectiveGradient, optprob); CHKERRQ(ierr);
+#endif
 
     // set the monitor for the optimization process
+#if PETSC_VERSION_GE(3,21,0)
+    ierr = TaoMonitorCancel(this->m_Tao); CHKERRQ(ierr);
+    ierr = TaoMonitorSet(this->m_Tao, OptimizationMonitor, this->m_OptimizationProblem, NULL); CHKERRQ(ierr);
+#else
     ierr = TaoCancelMonitors(this->m_Tao); CHKERRQ(ierr);
     ierr = TaoSetMonitor(this->m_Tao, OptimizationMonitor, this->m_OptimizationProblem, NULL); CHKERRQ(ierr);
+#endif
 
     // set function to test stopping conditions
     if (this->m_Opt->m_OptPara.stopcond == GRAD) {
@@ -501,7 +506,12 @@ PetscErrorCode Optimizer::SetupTao() {
     ierr = MatCreateShell(PETSC_COMM_WORLD, nlu, nlu, ngu, ngu, optprob, &this->m_MatVec); CHKERRQ(ierr);
     ierr = MatShellSetOperation(this->m_MatVec, MATOP_MULT, (void(*)(void))HessianMatVec); CHKERRQ(ierr);
     ierr = MatSetOption(this->m_MatVec, MAT_SYMMETRIC, PETSC_TRUE); CHKERRQ(ierr);
+
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    ierr = TaoSetHessian(this->m_Tao, this->m_MatVec, this->m_MatVec, EvaluateHessian, optprob); CHKERRQ(ierr);
+#else
     ierr = TaoSetHessianRoutine(this->m_Tao, this->m_MatVec, this->m_MatVec, EvaluateHessian, optprob); CHKERRQ(ierr);
+#endif
 
     this->m_Opt->Exit(__func__);
     PetscFunctionReturn(0);
@@ -524,7 +534,7 @@ PetscErrorCode Optimizer::Run(bool presolve) {
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
-    
+
      if (this->m_Opt->m_Verbosity > 3) {
             ss << "start optimizer";
             ierr = DbgMsg3(ss.str()); CHKERRQ(ierr);
@@ -563,10 +573,19 @@ PetscErrorCode Optimizer::Run(bool presolve) {
 #endif
     ierr = TaoSetMaximumIterations(this->m_Tao, maxit-1); CHKERRQ(ierr);
 
+    {
+    ScalarType reltol = this->m_Opt->m_KrylovMethod.tol[0];     // 1E-12;
+    ScalarType abstol = this->m_Opt->m_KrylovMethod.tol[1];     // 1E-12;
+    ScalarType divtol = this->m_Opt->m_KrylovMethod.tol[2];     // 1E+06;
+    IntType maxit  = this->m_Opt->m_KrylovMethod.maxiter;    // 1000;
+    maxit  = std::max(static_cast<IntType>(0), maxit-1);
+    ierr = KSPSetTolerances(this->m_KrylovMethod, reltol, abstol, divtol, maxit); CHKERRQ(ierr);
+    }
+
     // set initial guess
     ierr = this->SetInitialGuess(); CHKERRQ(ierr);
     ierr = TaoSetUp(this->m_Tao); CHKERRQ(ierr);
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
             ss << "Tao setup done";
             ierr = DbgMsg3(ss.str()); CHKERRQ(ierr);
@@ -585,12 +604,20 @@ PetscErrorCode Optimizer::Run(bool presolve) {
     ierr = this->m_Opt->StartTimer(T2SEXEC); CHKERRQ(ierr);
     ierr = TaoSolve(this->m_Tao); CHKERRQ(ierr);
     ierr = this->m_Opt->StopTimer(T2SEXEC); CHKERRQ(ierr);
-    
+
     ZeitGeist_tock(CLAIRE);
     // get solution
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    ierr = TaoGetSolution(this->m_Tao, &x); CHKERRQ(ierr);
+#else
     ierr = TaoGetSolutionVector(this->m_Tao, &x); CHKERRQ(ierr);
+#endif
     // copy solution into place holder
     ierr = VecCopy(x, this->m_Solution); CHKERRQ(ierr);
+    // and into the initial guess (see SetInitialGuess)
+    if (this->m_SolutionField != NULL) {
+        ierr = this->m_SolutionField->SetComponents(this->m_Solution); CHKERRQ(ierr);
+    }
     // if we did not converge, we should display what's going on
     if (!this->m_OptimizationProblem->Converged()) {
         ierr = OptimizationMonitor(this->m_Tao, this->m_OptimizationProblem); CHKERRQ(ierr);
@@ -618,7 +645,11 @@ PetscErrorCode Optimizer::GetSolution(Vec &x) {
     ierr = Assert(this->m_Tao != NULL, "null pointer"); CHKERRQ(ierr);
 
     // get solution
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    ierr = TaoGetSolution(this->m_Tao, &x); CHKERRQ(ierr);
+#else
     ierr = TaoGetSolutionVector(this->m_Tao, &x); CHKERRQ(ierr);
+#endif
 
     this->m_Opt->Exit(__func__);
 
@@ -682,31 +713,37 @@ PetscErrorCode Optimizer::Finalize() {
         std::cout << " convergence criteria" << std::endl;
         std::cout << std::endl;
         std::cout << this->m_OptimizationProblem->GetConvergenceMessage();
-        
+
     }
 
     linelength = this->m_Opt->m_LineLength;
     line = std::string(linelength, '-');
     filename = this->m_Opt->m_FileNames.xfolder + "/registration_results_metrics.csv";
     ierr = this->m_Opt->GetTimeToSolution(runtime); CHKERRQ(ierr);
-    if (rank==0) 
+    if (rank==0)
       outputcsvfile.open(filename, std::ios::out);
 
-    ss  << std::scientific << "det(grad(y)) : (min, mean, max) = "
-        << "(" << this->m_Opt->m_Monitor.detdgradmin 
-        << ", " << this->m_Opt->m_Monitor.detdgradmean 
-        << ", " << this->m_Opt->m_Monitor.detdgradmax << ")";
     if (!rank) {
        std::cout << line << std::endl;
     }
-    ierr = Msg(ss.str()); CHKERRQ(ierr);
-    ss.str(std::string()); ss.clear();
+    // only report det(grad(y)) if it was computed (e.g., -monitordefgrad or -detdefgrad);
+    // otherwise the fields still hold their initial zeros
+    if (this->m_Opt->m_Monitor.detdgradcomputed) {
+        ss  << std::scientific << "det(grad(y)) : (min, mean, max) = "
+            << "(" << this->m_Opt->m_Monitor.detdgradmin
+            << ", " << this->m_Opt->m_Monitor.detdgradmean
+            << ", " << this->m_Opt->m_Monitor.detdgradmax << ")";
+        ierr = Msg(ss.str()); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+    }
+    // recorded for the exit code of claire (3 if not converged)
+    this->m_Opt->m_SolverConverged = this->m_OptimizationProblem->Converged();
     if (this->m_OptimizationProblem->Converged()) {
       ierr = Msg("solver converged"); CHKERRQ(ierr);
     } else {
       ierr = Msg("solver not converged"); CHKERRQ(ierr);
     }
-    
+
     indent = 35; numindent = 5;
     if (this->m_Opt->m_Verbosity > 1) {
         if (this->m_OptimizationProblem->Converged() && !rank) {
@@ -737,8 +774,10 @@ PetscErrorCode Optimizer::Finalize() {
         ss.str(std::string()); ss.clear();
 
         if (rank==0) {
-          outputcsvfile << "jacobian min," << std::scientific << this->m_Opt->m_Monitor.detdgradmin << std::endl;
-          outputcsvfile << "jacobian max," << this->m_Opt->m_Monitor.detdgradmax << std::endl;
+          if (this->m_Opt->m_Monitor.detdgradcomputed) {
+            outputcsvfile << "jacobian min," << std::scientific << this->m_Opt->m_Monitor.detdgradmin << std::endl;
+            outputcsvfile << "jacobian max," << this->m_Opt->m_Monitor.detdgradmax << std::endl;
+          }
           outputcsvfile << "relative mismatch," << this->m_Opt->m_Monitor.dval/this->m_Opt->m_Monitor.dval0 << std::endl;
           outputcsvfile << "NITER," << this->m_Opt->GetCounter(ITERATIONS) << std::endl;
           outputcsvfile << "OBJEVAL," << this->m_Opt->GetCounter(OBJEVAL) << std::endl;

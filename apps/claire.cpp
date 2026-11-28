@@ -43,15 +43,32 @@ int main(int argc, char **argv) {
     ierr = PetscInitialize(0, reinterpret_cast<char***>(NULL),
                               reinterpret_cast<char*>(NULL),
                               reinterpret_cast<char*>(NULL)); CHKERRQ(ierr);
+
+#ifdef REG_HAS_CUDA
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 14) && (PETSC_VERSION_MINOR < 17)
+    PetscCUDAInitialize(PETSC_COMM_WORLD, PETSC_DECIDE);
+#elif (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    PetscDeviceInitialize(PETSC_DEVICE_CUDA);
+#endif
+#endif
+
     PetscFunctionBegin;
 
     MPI_Comm_size(PETSC_COMM_WORLD, &nprocs);
     MPI_Comm_rank(PETSC_COMM_WORLD, &procid);
 
-    // allocate class for controlling everything
+    // allocate class for controlling everything; stops after --help/--version/--print-config
+    // (exit code 0) or for invalid options (error message, exit code 2)
     try {regopt = new reg::RegOpt(argc, argv);}
     catch (std::bad_alloc& err) {
         ierr = reg::ThrowError(err); CHKERRQ(ierr);
+    } catch (const reg::OptionExit& e) {
+        ierr = reg::Finalize(); CHKERRQ(ierr);
+        return e.Code();
+    } catch (const reg::OptionError& e) {
+        reg::PrintOptionError(e);
+        ierr = reg::Finalize(); CHKERRQ(ierr);
+        return reg::kExitUsage;
     }
 
     if (regopt->m_Log.memoryusage) {
@@ -76,6 +93,7 @@ int main(int argc, char **argv) {
             ierr = reg::DbgMsg1("reading reference image"); CHKERRQ(ierr);
         }
         ierr = readwrite->ReadR(&mR, regopt->m_FileNames.mr); CHKERRQ(ierr);
+
         ierr = reg::Assert(mR != NULL, "null pointer"); CHKERRQ(ierr);
         if (regopt->m_Verbosity > 1) {
             ierr = reg::DbgMsg1("reading template image"); CHKERRQ(ierr);
@@ -139,7 +157,6 @@ int main(int argc, char **argv) {
 
     ierr = registration->SetReadWrite(readwrite); CHKERRQ(ierr);
 
-
     ierr = registration->Run(); CHKERRQ(ierr);
 
     if (regopt->m_Log.memoryusage) {
@@ -149,6 +166,9 @@ int main(int argc, char **argv) {
         ierr = reg::DbgMsg(ss.str()); CHKERRQ(ierr);
         ss.str(std::string()); ss.clear();
     }
+    // exit code 3 if the solver did not converge
+    const bool converged = regopt->m_SolverConverged;
+
     // clean up
     if (v != NULL) {delete v; v = NULL;}
     if (mT != NULL) {ierr = VecDestroy(&mT); CHKERRQ(ierr); mT = NULL;}
@@ -160,8 +180,8 @@ int main(int argc, char **argv) {
     if (registration != NULL) {delete registration; registration = NULL;}
 
     ierr = reg::Finalize(); CHKERRQ(ierr);
-    
-    return 0;
+
+    return converged ? reg::kExitOk : reg::kExitNotConverged;
 }
 
 

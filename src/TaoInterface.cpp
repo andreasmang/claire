@@ -46,7 +46,7 @@ PetscErrorCode EvaluateObjective(Tao tao, Vec x, ScalarType* Jx, void* ptr) {
     (void)tao;
     optprob = reinterpret_cast<OptimizationProblem*>(ptr);
     ierr = Assert(optprob != NULL, "null pointer"); CHKERRQ(ierr);
-    
+
     // compute objective value
     ierr = optprob->EvaluateObjective(Jx, x); CHKERRQ(ierr);
 
@@ -236,8 +236,11 @@ PetscErrorCode CheckConvergenceGradObj(Tao tao, void* ptr) {
 
     // get solution status
     ierr = TaoGetSolutionStatus(tao, &iter, &jx, &gnorm, NULL, &step, NULL); CHKERRQ(ierr);
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    ierr = TaoGetSolution(tao, &x); CHKERRQ(ierr);
+#else
     ierr = TaoGetSolutionVector(tao, &x); CHKERRQ(ierr);
-
+#endif
     // compute theta
     theta = 1.0 + std::abs(jx);
 
@@ -555,7 +558,9 @@ PetscErrorCode OptimizationMonitor(Tao tao, void* ptr) {
 
     // save gradient norm
     optprob->GetOptions()->m_Monitor.gradnorm = gnorm;
-    
+
+    optprob->GetOptions()->SetCounter(GNITERLEVEL, iter);
+
     if (iter > 0) {
     // remember current iterate
       optprob->IncrementIterations();
@@ -583,9 +588,14 @@ PetscErrorCode OptimizationMonitor(Tao tao, void* ptr) {
     J0 = (J0 > 0.0) ? J0 : 1.0;
 
     // get the solution vector and finalize the iteration
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+//#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 7)
+    ierr = TaoGetSolution(tao, &x); CHKERRQ(ierr);
+#else
     ierr = TaoGetSolutionVector(tao, &x); CHKERRQ(ierr);
+#endif
     ierr = optprob->FinalizeIteration(x); CHKERRQ(ierr);
-    
+
     cnthess = optprob->GetOptions()->GetCounter(HESSMATVEC);
     cntgrad = optprob->GetOptions()->GetCounter(OBJEVAL);
 

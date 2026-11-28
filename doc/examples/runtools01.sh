@@ -16,23 +16,21 @@ bindir=../../bin
 # define directory for data (relative path)
 datdir=../data
 
-# execute clairetools (backslashes are added for line breaks)
-mpirun -np 20 $bindir/clairetools -v1 velocity-field-x1.nii.gz       \
-                                  -v2 velocity-field-x2.nii.gz       \
-                                  -v3 velocity-field-x3.nii.gz       \
-                                  -ifile $datdir/brain01.nii.gz      \
-                                  -xfile brain01-transported.nii.gz -deformimage
+# execute claire-tools (backslashes are added for line breaks)
+mpirun -np 20 $bindir/claire-tools transport-image --velocity-x1 velocity-field-x1.nii.gz \
+                                   --velocity-x2 velocity-field-x2.nii.gz \
+                                   --velocity-x3 velocity-field-x3.nii.gz \
+                                   --input $datdir/brain01.nii.gz \
+                                   --output-file brain01-transported.nii.gz
 
 
 #### commands explained
 # > mpirun -np 20        --- execute with 20 MPI tasks 
-# > $bindir/clairetools  --- name of the binary 
-# > -v1 <file>           --- x1 component of velocity field (input)
-# > -v2 <file>           --- x2 component of velocity field (input)
-# > -v3 <file>           --- x3 component of velocity field (input)
-# > -ifile <file>        --- template image (image to be transported; input)
-# > -xfile <file>        --- output image (output)
-# > -deformimage         --- flag to execute deformation / transport input image 
+# > $bindir/claire-tools --- name of the binary 
+# > transport-image      --- command: transport (deform) the input image
+# > --velocity-x1 <file> --- x1 component of velocity field (input; also -x2, -x3)
+# > --input <file>      --- template image (image to be transported; input)
+# > --output-file <file> --- output image (output)
 
 
 

@@ -43,6 +43,7 @@ PetscErrorCode ComputeSynVel(reg::RegToolsOpt*);
 PetscErrorCode TransportImage(reg::RegToolsOpt*);
 PetscErrorCode TransportProbabilityMaps(reg::RegToolsOpt*);
 PetscErrorCode TransportLabelMap(reg::RegToolsOpt*);
+PetscErrorCode GetLabels(reg::RegToolsOpt*);
 PetscErrorCode ComputeRavenMap(reg::RegToolsOpt*);
 
 PetscErrorCode ConvertData(reg::RegToolsOpt*);
@@ -68,12 +69,29 @@ int main(int argc, char **argv) {
     ierr = PetscInitialize(0, reinterpret_cast<char***>(NULL),
                               reinterpret_cast<char*>(NULL),
                               reinterpret_cast<char*>(NULL)); CHKERRQ(ierr);
+#ifdef REG_HAS_CUDA
+#if PETSC_VERSION_GE(3,14,0)
+#if PETSC_VERSION_GE(3,17,0)
+    PetscDeviceInitialize(PETSC_DEVICE_CUDA);
+#else
+    PetscCUDAInitialize(PETSC_COMM_WORLD, PETSC_DECIDE);
+#endif
+#endif
+#endif
     PetscFunctionBegin;
 
-    // allocate class for controlling everything
+    // allocate class for controlling everything; stops after --help/--version/--print-config
+    // (exit code 0) or for invalid options (error message, exit code 2)
     try {regopt = new reg::RegToolsOpt(argc, argv);}
     catch (std::bad_alloc&) {
         ierr = reg::ThrowError("allocation failed"); CHKERRQ(ierr);
+    } catch (const reg::OptionExit& e) {
+        ierr = reg::Finalize(); CHKERRQ(ierr);
+        return e.Code();
+    } catch (const reg::OptionError& e) {
+        reg::PrintOptionError(e);
+        ierr = reg::Finalize(); CHKERRQ(ierr);
+        return reg::kExitUsage;
     }
 
     if (regopt->m_RegToolFlags.computedeffields) {
@@ -161,7 +179,7 @@ PetscErrorCode ReadData(reg::RegToolsOpt* regopt, reg::ReadWriteReg* rw, reg::Ve
     if (   !regopt->m_FileNames.iv1.empty()
         && !regopt->m_FileNames.iv2.empty()
         && !regopt->m_FileNames.iv3.empty() ) {
-        
+
         // read velocity components
         filename.push_back(regopt->m_FileNames.iv1);
         ierr = rw->Read(&vxi, regopt->m_FileNames.iv1); CHKERRQ(ierr);
@@ -187,7 +205,7 @@ PetscErrorCode ReadData(reg::RegToolsOpt* regopt, reg::ReadWriteReg* rw, reg::Ve
         filename.clear();
         ierr = VecCopy(vxi, v->m_X3); CHKERRQ(ierr);
         if (vxi != NULL) {ierr = VecDestroy(&vxi); CHKERRQ(ierr); vxi = NULL;}
-        
+
     }
 
     PetscFunctionReturn(ierr);
@@ -241,6 +259,22 @@ PetscErrorCode ComputeDefFields(reg::RegToolsOpt* regopt) {
 
 
 /********************************************************************
+ * @brief allocate x with the sizes of y, as a vector of the solver's type (reg::VecCreate:
+ * VECCUDA in the GPU build); VecDuplicate would copy the type of y
+ *******************************************************************/
+static PetscErrorCode AllocateLike(Vec& x, Vec y) {
+    PetscErrorCode ierr = 0;
+    PetscInt nl, ng;
+    PetscFunctionBegin;
+    ierr = VecGetLocalSize(y, &nl); CHKERRQ(ierr);
+    ierr = VecGetSize(y, &ng); CHKERRQ(ierr);
+    ierr = reg::VecCreate(x, nl, ng); CHKERRQ(ierr);
+    ierr = VecSet(x, 0.0); CHKERRQ(ierr);
+    PetscFunctionReturn(ierr);
+}
+
+
+/********************************************************************
  * @brief solve forward problem
  * @param[in] regopt container for user defined options
  *******************************************************************/
@@ -266,8 +300,9 @@ PetscErrorCode TransportImage(reg::RegToolsOpt* regopt) {
     ierr = ReadData(regopt, readwrite, v); CHKERRQ(ierr);
     ierr = reg::Assert(v != NULL, "velocity field is NULL"); CHKERRQ(ierr);
 
-    // allocate output image
-    ierr = VecDuplicate(m0, &m1); CHKERRQ(ierr);
+    // allocate output image, of the solver's vector type (GPU in the GPU build): GetFinalState
+    // copies on the GPU
+    ierr = AllocateLike(m1, m0); CHKERRQ(ierr);
 
     // allocate class for registration interface
     try {registration = new reg::CLAIREInterface(regopt);}
@@ -350,8 +385,8 @@ PetscErrorCode TransportProbabilityMaps(reg::RegToolsOpt* regopt) {
     // get number of grid points and components
     nc = regopt->m_Domain.nc;
 
-    // allocate images for  solution of transport problem
-    ierr = VecDuplicate(probmap, &m1); CHKERRQ(ierr);
+    // allocate images for  solution of transport problem (see TransportImage)
+    ierr = AllocateLike(m1, probmap); CHKERRQ(ierr);
 
     // solve forward problem
     ierr = reg::DbgMsg("computing solution of transport problem"); CHKERRQ(ierr);
@@ -382,6 +417,119 @@ PetscErrorCode TransportProbabilityMaps(reg::RegToolsOpt* regopt) {
     PetscFunctionReturn(ierr);
 }
 
+PetscErrorCode ComputeDice(ScalarType* p_mr, ScalarType* p_mt, reg::RegToolsOpt* regopt, int nlbl, std::string dice_str) {
+    PetscErrorCode ierr = 0;
+    IntType cntmr, cntmt, cnt_common;
+    IntType gcntmr, gcntmt, gcnt_common;
+    IntType gcntmr_union = 0, gcntmt_union = 0, gcnt_common_union = 0;
+    IntType nl;
+    double dice_score;
+    std::ofstream dice_score_file;
+    int rank;
+    bool root;
+    std::stringstream ss;
+
+    PetscFunctionBegin;
+
+    regopt->Enter(__func__);
+
+
+    nl = regopt->m_Domain.nl;
+
+    MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+    root = rank == 0;
+    // open file to write dice scores
+    if (root) {
+      // dice_pre.csv: before the transport, dice_post.csv: after it (in the output folder)
+      const std::string csv = regopt->m_FileNames.xfolder + "dice_" + dice_str + ".csv";
+      std::cout << " writing Dice scores to " << csv << std::endl;
+      dice_score_file.open(csv);
+      dice_score_file << "label,dice\n";
+    }
+
+    for (IntType l = 0; l < nlbl; l++) {
+
+      cntmr = 0;
+      cntmt = 0;
+      cnt_common = 0;
+      gcntmr = 0;
+      gcntmt = 0;
+      gcnt_common = 0;
+
+      for (IntType i = 0; i < nl; ++i) {
+          bool mrInLabels = regopt->m_LabelIDs[l] == p_mr[i];
+          bool mtInLabels = regopt->m_LabelIDs[l] == p_mt[i];
+          if (mrInLabels) cntmr++;
+          if (mtInLabels) cntmt++;
+          if (mrInLabels && mtInLabels) {
+              cnt_common += 1;
+          }
+      }
+
+      MPI_Reduce((const void*)&cntmr, (void*)&gcntmr, 1, MPI_INT, MPI_SUM, 0, PETSC_COMM_WORLD);
+      MPI_Reduce((const void*)&cntmt, (void*)&gcntmt, 1, MPI_INT, MPI_SUM, 0, PETSC_COMM_WORLD);
+      MPI_Reduce((const void*)&cnt_common, (void*)&gcnt_common, 1, MPI_INT, MPI_SUM, 0, PETSC_COMM_WORLD);
+
+      gcntmt_union += gcntmt;
+      gcntmr_union += gcntmr;
+      gcnt_common_union += gcnt_common;
+
+      dice_score = static_cast<double>(2*gcnt_common)/static_cast<double>(gcntmr+gcntmt);
+      MPI_Barrier(MPI_COMM_WORLD);
+      if (root) {
+        dice_score_file << regopt->m_LabelIDs[l] << "," << dice_score << "\n";
+      }
+      ss << "Label ID " << regopt->m_LabelIDs[l] << ", DICE " << dice_str << ": "<< dice_score;
+      ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
+      ss.str( std::string() ); ss.clear();
+    }
+
+    cntmr = 0;
+    cntmt = 0;
+    cnt_common = 0;
+    gcntmr = 0;
+    gcntmt = 0;
+    gcnt_common = 0;
+    for (IntType i = 0; i < nl; ++i) {
+        bool mrInLabels = ElementInVec(regopt->m_LabelIDs, p_mr[i]);
+        bool mtInLabels = ElementInVec(regopt->m_LabelIDs, p_mt[i]);
+        if (mrInLabels) cntmr++;
+        if (mtInLabels) cntmt++;
+        if (mrInLabels && mtInLabels) {
+            cnt_common += 1;
+        }
+    }
+    MPI_Reduce((const void*)&cntmr, (void*)&gcntmr, 1, MPI_INT, MPI_SUM, 0, PETSC_COMM_WORLD);
+    MPI_Reduce((const void*)&cntmt, (void*)&gcntmt, 1, MPI_INT, MPI_SUM, 0, PETSC_COMM_WORLD);
+    MPI_Reduce((const void*)&cnt_common, (void*)&gcnt_common, 1, MPI_INT, MPI_SUM, 0, PETSC_COMM_WORLD);
+
+  if (nlbl > 1) {
+    dice_score = static_cast<double>(2*gcnt_common_union)/static_cast<double>(gcntmr_union+gcntmt_union);
+    MPI_Barrier(MPI_COMM_WORLD);
+    if (root) {
+      dice_score_file << "individual," << dice_score << "\n";
+    }
+    ss << "Individual Label Dice " << dice_str << ": " << dice_score;
+    ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
+    ss.str( std::string() ); ss.clear();
+    dice_score = static_cast<double>(2*gcnt_common)/static_cast<double>(gcntmr+gcntmt);
+    MPI_Barrier(MPI_COMM_WORLD);
+    if (root) {
+      dice_score_file << "union," << dice_score << "\n";
+    }
+    ss << "Label Union Dice " << dice_str << ": " << dice_score;
+    ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
+    ss.str( std::string() ); ss.clear();
+  }
+
+  if (root) {
+    dice_score_file.close();
+  }
+  regopt->Exit(__func__);
+
+  PetscFunctionReturn(ierr);
+
+}
 
 /********************************************************************
  * @brief solve forward problem (for label images)
@@ -413,11 +561,8 @@ PetscErrorCode TransportLabelMap(reg::RegToolsOpt* regopt) {
     ierr = reg::Assert(v != NULL, "set input velocity field"); CHKERRQ(ierr);
 
     // treat individual labels as components
-    //regopt->m_Domain.nc = regopt->m_LabelIDs.size();
-    regopt->m_Domain.nc = 1;//regopt->m_LabelIDs.size();
+    regopt->m_Domain.nc = 1;
     int nlbl = regopt->m_LabelIDs.size();
-    ierr = reg::Assert(regopt->m_Domain.nc > 0, "number of labels is zero"); CHKERRQ(ierr);
-
     // make sure we apply smoothing before we solve the forward problem
     regopt->m_RegFlags.applysmoothing = true;
     regopt->m_RegFlags.runinversion = false;
@@ -432,110 +577,99 @@ PetscErrorCode TransportLabelMap(reg::RegToolsOpt* regopt) {
         ierr = reg::ThrowError("allocation failed"); CHKERRQ(ierr);
     }
 
+
+    // if user did not assigne specific labels, determine lables automatically
+    if (nlbl == 0) {
+        ierr = preproc->GetLabels( labelmap ); CHKERRQ(ierr);
+        // update number of labels
+        nlbl = regopt->m_LabelIDs.size();
+    }
+
     // get number of grid points and components
     nl = regopt->m_Domain.nl;
     ng = regopt->m_Domain.ng;
     nc = regopt->m_Domain.nc;
-    
+
     if (regopt->m_RegToolFlags.computedice) {
-      std::string tmp = regopt->m_FileNames.isc;
-      regopt->m_FileNames.isc = regopt->m_FileNames.iref;
-      regopt->m_Domain.nc = 1;
-      ierr = ReadData(regopt, readwrite, labelref); CHKERRQ(ierr);
-      regopt->m_Domain.nc = nc;
-      regopt->m_FileNames.isc = tmp;
-      
-      IntType cnt_common = 0;
-      ScalarType *p_mr = nullptr, *p_mt = nullptr;
-      
-      ierr = VecGetArray(labelref, &p_mr); CHKERRQ(ierr);
-      ierr = VecGetArray(labelmap, &p_mt); CHKERRQ(ierr);
-      
-      IntType cntmr = 0;
-      IntType cntmt = 0;
+        std::string tmp = regopt->m_FileNames.isc;
+        regopt->m_FileNames.isc = regopt->m_FileNames.iref;
+        regopt->m_Domain.nc = 1;
+        ierr = ReadData(regopt, readwrite, labelref); CHKERRQ(ierr);
+        regopt->m_Domain.nc = nc;
+        regopt->m_FileNames.isc = tmp;
 
-      for (IntType i = 0; i < nl; ++i) {  // for all grid points
-        bool mrInLabels = ElementInVec(regopt->m_LabelIDs, p_mr[i]);
-        bool mtInLabels = ElementInVec(regopt->m_LabelIDs, p_mt[i]);
-        if (mrInLabels) cntmr++;
-        if (mtInLabels) cntmt++;
-        if (mrInLabels && mtInLabels) {
-            cnt_common += 1;
-        }
-      }
-      
-      std::stringstream ss;
-      ss << "DICE pre: "<<static_cast<double>(2*cnt_common)/static_cast<double>(cntmr+cntmt);
-      ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
-      ss.str(std::string()); ss.clear();
+        ScalarType *p_mr = nullptr, *p_mt = nullptr;
 
-      ierr = VecRestoreArray(labelref, &p_mr); CHKERRQ(ierr);
-      ierr = VecRestoreArray(labelmap, &p_mt); CHKERRQ(ierr);
+        ierr = VecGetArray(labelref, &p_mr); CHKERRQ(ierr);
+        ierr = VecGetArray(labelmap, &p_mt); CHKERRQ(ierr);
+
+        ierr = ComputeDice(p_mr, p_mt, regopt, nlbl, "pre"); CHKERRQ(ierr);
+
+        ierr = VecRestoreArray(labelref, &p_mr); CHKERRQ(ierr);
+        ierr = VecRestoreArray(labelmap, &p_mt); CHKERRQ(ierr);
     }
-  
+
     Vec mmax = nullptr;
     Vec msum = nullptr;
     Vec labelm = nullptr;
-    
+
     // allocate images for individual labels
     ierr = reg::VecCreate(m0, nl*nc, ng*nc); CHKERRQ(ierr);
     ierr = reg::VecCreate(m1, nl*nc, ng*nc); CHKERRQ(ierr);
     ierr = reg::VecCreate(mmax, nl*nc, ng*nc); CHKERRQ(ierr);
     ierr = reg::VecCreate(msum, nl*nc, ng*nc); CHKERRQ(ierr);
     ierr = VecDuplicate(labelmap, &labelm); CHKERRQ(ierr);
-    
-    ierr = VecCopy(labelmap, labelm);
+
+    ierr = VecCopy(labelmap, labelm); CHKERRQ(ierr);
     ierr = VecSet(labelmap, 0); CHKERRQ(ierr);
-    
+
     {
-      ScalarType *p1, *p2, *p3;
-      
-      VecGetArray(msum, &p1);
-      VecGetArray(mmax, &p2);
-      VecGetArray(labelmap, &p3);
-      
-      for (IntType i = 0; i < nl; ++i) {
-        p1[i] = 1.;
-        p2[i] = 0.;
-        p3[i] = 0.;
-      }
-      
-      VecRestoreArray(msum, &p1);
-      VecRestoreArray(mmax, &p2);
-      VecRestoreArray(labelmap, &p3);
+        ScalarType *p1, *p2, *p3;
+
+        ierr = VecGetArray(msum, &p1); CHKERRQ(ierr);
+        ierr = VecGetArray(mmax, &p2); CHKERRQ(ierr);
+        ierr = VecGetArray(labelmap, &p3); CHKERRQ(ierr);
+
+        for (IntType i = 0; i < nl; ++i) {
+            p1[i] = 1.;
+            p2[i] = 0.;
+            p3[i] = 0.;
+        }
+
+        ierr = VecRestoreArray(msum, &p1); CHKERRQ(ierr);
+        ierr = VecRestoreArray(mmax, &p2); CHKERRQ(ierr);
+        ierr = VecRestoreArray(labelmap, &p3); CHKERRQ(ierr);
     }
-    
+
     // solve forward problem
     ierr = reg::DbgMsg("computing solution of transport problem"); CHKERRQ(ierr);
     ierr = registration->SetReadWrite(readwrite); CHKERRQ(ierr);
-    
-    for (int l=0;l<nlbl;++l) {
 
-      // map label image / hard segmentation to multi component image
-      ierr = reg::DbgMsg("extracting individual label maps"); CHKERRQ(ierr);
-      //ierr = preproc->Labels2MultiCompImage(m0, labelmap); CHKERRQ(ierr);
-      ierr = preproc->Labels2MultiCompImage(m0, labelm, l); CHKERRQ(ierr);
-//    ierr = readwrite->WriteT(m0, regopt->m_FileNames.xsc, nc); CHKERRQ(ierr);
+    for (int l = 0; l < nlbl; ++l) {
+
+        // map label image / hard segmentation to multi component image
+        ierr = reg::DbgMsg("extracting individual label maps"); CHKERRQ(ierr);
+        //ierr = preproc->Labels2MultiCompImage(m0, labelmap); CHKERRQ(ierr);
+        ierr = preproc->Labels2MultiCompImage(m0, labelm, l); CHKERRQ(ierr);
+        //ierr = readwrite->WriteT(m0, regopt->m_FileNames.xsc, nc); CHKERRQ(ierr);
 
 
-      // map from template space to reference space (i.e., compute inverse
-      // deformation)
-      if (regopt->m_RegToolFlags.reference2template) {
-          ierr = v->Scale(-1.0); CHKERRQ(ierr);
-      }
+        // map from template space to reference space (i.e., compute inverse deformation)
+        if (regopt->m_RegToolFlags.reference2template) {
+            ierr = v->Scale(-1.0); CHKERRQ(ierr);
+        }
 
-      ierr = registration->SetInitialGuess(v); CHKERRQ(ierr);
-      ierr = registration->SolveForwardProblem(m1, m0); CHKERRQ(ierr);
-      
-      ierr = VecAXPY(msum, -1., m1); CHKERRQ(ierr);
-      
-      
-      // map transported "probability maps" (smooth classes)
-      // to a hard segmentation
-      ierr = reg::DbgMsg("generating hard segmentation"); CHKERRQ(ierr);
-      ierr = preproc->MultiCompImage2Labels(labelmap, mmax, m1, l); CHKERRQ(ierr);
+        ierr = registration->SetInitialGuess(v); CHKERRQ(ierr);
+        ierr = registration->SolveForwardProblem(m1, m0); CHKERRQ(ierr);
+
+        ierr = VecAXPY(msum, -1., m1); CHKERRQ(ierr);
+
+        // map transported "probability maps" (smooth classes)
+        // to a hard segmentation
+        ierr = reg::DbgMsg("generating hard segmentation"); CHKERRQ(ierr);
+        ierr = preproc->MultiCompImage2Labels(labelmap, mmax, m1, l); CHKERRQ(ierr);
     }
-    
+
     ierr = reg::DbgMsg("generating hard segmentation"); CHKERRQ(ierr);
     ierr = preproc->MultiCompImage2Labels(labelmap, mmax, msum, -1); CHKERRQ(ierr);
 
@@ -548,36 +682,23 @@ PetscErrorCode TransportLabelMap(reg::RegToolsOpt* regopt) {
     // to a hard segmentation*/
     //ierr = reg::DbgMsg("generating hard segmentation"); CHKERRQ(ierr);
     //ierr = preproc->MultiCompImage2Labels(labelmap, m1); CHKERRQ(ierr);
-    
+
     if (regopt->m_RegToolFlags.computedice) {
-      IntType cnt_common = 0;
-      ScalarType *p_mr = nullptr, *p_mt = nullptr;
-      
-      ierr = VecGetArray(labelref, &p_mr); CHKERRQ(ierr);
-      ierr = VecGetArray(labelmap, &p_mt); CHKERRQ(ierr);
+        ScalarType *p_mr = nullptr, *p_mt = nullptr;
+        std::stringstream ss;
 
-      IntType cntmr = 0;
-      IntType cntmt = 0;
+        ierr = VecGetArray(labelref, &p_mr); CHKERRQ(ierr);
+        ierr = VecGetArray(labelmap, &p_mt); CHKERRQ(ierr);
 
-      for (IntType i = 0; i < nl; ++i) {  // for all grid points
-        bool mrInLabels = ElementInVec(regopt->m_LabelIDs, p_mr[i]);
-        bool mtInLabels = ElementInVec(regopt->m_LabelIDs, p_mt[i]);
-        if (mrInLabels) cntmr++;
-        if (mtInLabels) cntmt++;
-        if (mrInLabels && mtInLabels) {
-            cnt_common += 1;
-        }
-      }
-      
-      std::stringstream ss;
-      ss << "DICE post: "<<static_cast<double>(2*cnt_common)/static_cast<double>(cntmr+cntmt);
-      ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
-      ss.str(std::string()); ss.clear();
+        ierr = ComputeDice(p_mr, p_mt, regopt, nlbl, "post"); CHKERRQ(ierr);
 
-      ierr = VecRestoreArray(labelref, &p_mr); CHKERRQ(ierr);
-      ierr = VecRestoreArray(labelmap, &p_mt); CHKERRQ(ierr);
-    } else {
+        ierr = VecRestoreArray(labelref, &p_mr); CHKERRQ(ierr);
+        ierr = VecRestoreArray(labelmap, &p_mt); CHKERRQ(ierr);
+    }
+
+    if (!regopt->m_FileNames.xsc.empty()) {
       // write transported scalar field to file
+      ierr = reg::DbgMsg("writing transported label to " + regopt->m_FileNames.xsc); CHKERRQ(ierr);
       ierr = readwrite->WriteT(labelmap, regopt->m_FileNames.xsc); CHKERRQ(ierr);
     }
 
@@ -598,9 +719,6 @@ PetscErrorCode TransportLabelMap(reg::RegToolsOpt* regopt) {
 
     PetscFunctionReturn(ierr);
 }
-
-
-
 
 /********************************************************************
  * @brief solve forward problem (for label images/continuity equation)
@@ -801,10 +919,22 @@ PetscErrorCode Resample(reg::RegToolsOpt* regopt) {
                 catch (std::bad_alloc&) {
                     ierr = reg::ThrowError("allocation failed"); CHKERRQ(ierr);
                 }
-                
+
                 ierr = VecShift(ml, regopt->m_ResamplingPara.shift); CHKERRQ(ierr);
                 ierr = VecScale(ml, regopt->m_ResamplingPara.scale); CHKERRQ(ierr);
                 
+                if (regopt->m_ResamplingPara.fit) {
+                  ScalarType xmin, xmax;
+                  ScalarType xminold, xmaxold;
+                  ierr = VecMin(m, NULL, &xminold); CHKERRQ(ierr);
+                  ierr = VecMin(ml, NULL, &xmin); CHKERRQ(ierr);
+                  ierr = VecMax(m, NULL, &xmaxold); CHKERRQ(ierr);
+                  ierr = VecMax(ml, NULL, &xmax); CHKERRQ(ierr);
+                  ierr = VecScale(ml, (xmaxold-xminold)/(xmax-xmin)); CHKERRQ(ierr);
+                  ierr = VecMin(ml, NULL, &xmin); CHKERRQ(ierr);
+                  ierr = VecShift(ml, xminold-xmin); CHKERRQ(ierr);
+                }
+
                 if (regopt->m_ResamplingPara.clip) {
                   ScalarType *p_x;
                   ierr = VecGetArray(ml, &p_x); CHKERRQ(ierr);
@@ -813,7 +943,7 @@ PetscErrorCode Resample(reg::RegToolsOpt* regopt) {
                   }
                   ierr = VecRestoreArray(ml, &p_x); CHKERRQ(ierr);
                 }
-                
+
                 if (regopt->m_ResamplingPara.normalize) {
                   ScalarType xmin, xmax;
                   ierr = VecMin(ml, NULL, &xmin); CHKERRQ(ierr);
@@ -838,7 +968,7 @@ PetscErrorCode Resample(reg::RegToolsOpt* regopt) {
             }
 
             if (v != NULL) {
-                try {vl = new reg::VecField(nl, ng);}
+                try {vl = new reg::VecField(regopt, nl, ng);}
                 catch (std::bad_alloc&) {
                     ierr = reg::ThrowError("allocation failed"); CHKERRQ(ierr);
                 }
@@ -965,6 +1095,140 @@ PetscErrorCode AnalyzeScalarField(reg::RegToolsOpt* regopt) {
         << std::left << "norm" << value;
     ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
     ss.str(std::string()); ss.clear();
+    
+    // compute spectral histogram
+    reg::ScaField* field = nullptr;
+    reg::ScaField* work = nullptr;
+    ierr = reg::AllocateOnce(field, regopt, m);
+    ierr = reg::AllocateOnce(work, regopt);
+    
+    //field->DebugInfo("", __LINE__, __FILE__);
+    
+    const ScalarType *pV;
+    ComplexType *pX = regopt->m_FFT.fft->m_WorkSpace;
+    ScalarType *pW = nullptr;
+    
+    ierr = field->GetArrayRead(pV); CHKERRQ(ierr);
+    ierr = regopt->m_FFT.fft->FFT_R2C(pV, pX); CHKERRQ(ierr);
+    ierr = field->RestoreArray(); CHKERRQ(ierr);
+    
+    IntType nyq;
+    nyq = (regopt->m_Domain.nx[0] / 2) + 1;
+    nyq = std::max(nyq, (regopt->m_Domain.nx[1] / 2) + 1);
+    nyq = std::max(nyq, (regopt->m_Domain.nx[2] / 2) + 1);
+    
+    printf("\nSpectrum\nw,wrel,histx,histy,histz,hist\n");
+    
+    ierr = work->GetArrayWrite(pW); CHKERRQ(ierr);
+    for (int w = 0; w < nyq; ++w) {
+      IntType wlow[3]; ScalarType hist;
+      
+      printf("%i,%e", w, ScalarType(w)/ScalarType(nyq));
+      
+      wlow[0] = w; wlow[1] = nyq+1; wlow[2] = nyq+1;
+      regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      printf(",%e", hist);
+      
+      wlow[0] = nyq+1; wlow[1] = w; wlow[2] = nyq+1;
+      regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      printf(",%e", hist);
+      
+      wlow[0] = nyq+1; wlow[1] = nyq+1; wlow[2] = w;
+      regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      printf(",%e", hist);
+      
+      wlow[0] = w; wlow[1] = w; wlow[2] = w;
+      regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      printf(",%e\n", hist);
+    }
+    ierr = work->RestoreArray(); CHKERRQ(ierr);
+    
+#if 1 // derivative spectrum
+    reg::DifferentiationSM *m_sm = nullptr;
+    reg::DifferentiationFD *m_fd = nullptr;
+    reg::VecField *v = nullptr;
+    const ScalarType *pV1, *pV2, *pV3;
+
+    ierr = reg::AllocateOnce(v, regopt); CHKERRQ(ierr);    
+    ierr = reg::AllocateOnce(m_sm, regopt); CHKERRQ(ierr);
+    ierr = reg::AllocateOnce(m_fd, regopt); CHKERRQ(ierr);
+    
+    ierr = field->GetArrayRead(pV); CHKERRQ(ierr);
+    ierr = m_sm->Gradient(v, pV);
+    ierr = field->RestoreArray(); CHKERRQ(ierr);
+    
+    ierr = v->GetArraysRead(pV1, pV2, pV3); CHKERRQ(ierr);
+    
+    printf("\nSpectrum grad SM\nw,wrel,histx,histy,histz\n");
+    ierr = work->GetArrayWrite(pW); CHKERRQ(ierr);
+    for (int w = 0; w < nyq; ++w) {
+      IntType wlow[3]; ScalarType hist;
+      
+      printf("%i,%e", w, ScalarType(w)/ScalarType(nyq));
+      
+      ierr = regopt->m_FFT.fft->FFT_R2C(pV1, pX); CHKERRQ(ierr);
+      wlow[0] = w; wlow[1] = nyq+1; wlow[2] = nyq+1;
+      regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      printf(",%e", hist);
+      
+      ierr = regopt->m_FFT.fft->FFT_R2C(pV2, pX); CHKERRQ(ierr);
+      wlow[0] = nyq+1; wlow[1] = w; wlow[2] = nyq+1;
+      regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      printf(",%e", hist);
+      
+      ierr = regopt->m_FFT.fft->FFT_R2C(pV3, pX); CHKERRQ(ierr);
+      wlow[0] = nyq+1; wlow[1] = nyq+1; wlow[2] = w;
+      regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      printf(",%e\n", hist);
+      
+      //wlow[0] = w; wlow[1] = w; wlow[2] = w;
+      //regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      //printf(",%e\n", hist);
+    }
+    ierr = work->RestoreArray(); CHKERRQ(ierr);
+    ierr = v->RestoreArrays(); CHKERRQ(ierr);
+    
+    ierr = field->GetArrayRead(pV); CHKERRQ(ierr);
+    ierr = m_fd->Gradient(v, pV);
+    ierr = field->RestoreArray(); CHKERRQ(ierr);
+    
+    ierr = v->GetArraysRead(pV1, pV2, pV3); CHKERRQ(ierr);
+    
+    printf("\nSpectrum grad FD\nw,wrel,histx,histy,histz\n");
+    ierr = work->GetArrayWrite(pW); CHKERRQ(ierr);
+    for (int w = 0; w < nyq; ++w) {
+      IntType wlow[3]; ScalarType hist;
+      
+      printf("%i,%e", w, ScalarType(w)/ScalarType(nyq));
+      
+      ierr = regopt->m_FFT.fft->FFT_R2C(pV1, pX); CHKERRQ(ierr);
+      wlow[0] = w; wlow[1] = nyq+1; wlow[2] = nyq+1;
+      regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      printf(",%e", hist);
+      
+      ierr = regopt->m_FFT.fft->FFT_R2C(pV2, pX); CHKERRQ(ierr);
+      wlow[0] = nyq+1; wlow[1] = w; wlow[2] = nyq+1;
+      regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      printf(",%e", hist);
+
+      ierr = regopt->m_FFT.fft->FFT_R2C(pV3, pX); CHKERRQ(ierr);
+      wlow[0] = nyq+1; wlow[1] = nyq+1; wlow[2] = w;
+      regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      printf(",%e\n", hist);
+      
+      //wlow[0] = w; wlow[1] = w; wlow[2] = w;
+      //regopt->m_FFT.fft->Spectrum(hist, pX, wlow, wlow, pW);
+      //printf(",%e\n", hist);
+    }
+    ierr = v->RestoreArrays(); CHKERRQ(ierr);
+    ierr = work->RestoreArray(); CHKERRQ(ierr);
+    
+    ierr = reg::Free(v);
+    ierr = reg::Free(m_sm);
+    ierr = reg::Free(m_fd);
+#endif
+    
+    ierr = reg::Free(field);
 
     if (m != NULL) {ierr = VecDestroy(&m); CHKERRQ(ierr); m = NULL;}
     if (readwrite != NULL) {delete readwrite; readwrite = NULL;}
@@ -1153,7 +1417,11 @@ PetscErrorCode ComputeSynVel(reg::RegToolsOpt* regopt) {
         hx[i] = regopt->m_Domain.hx[i];
     }
 
-    ierr = v->GetArrays(p_vx1, p_vx2, p_vx3); CHKERRQ(ierr);
+    // the loop below runs on the CPU: use the host arrays (VecField::GetArrays returns device
+    // pointers in the GPU build); PETSc copies them to the GPU when needed
+    ierr = VecGetArray(v->m_X1, &p_vx1); CHKERRQ(ierr);
+    ierr = VecGetArray(v->m_X2, &p_vx2); CHKERRQ(ierr);
+    ierr = VecGetArray(v->m_X3, &p_vx3); CHKERRQ(ierr);
 #pragma omp parallel
 {
     ScalarType x1, x2, x3;
@@ -1197,7 +1465,9 @@ PetscErrorCode ComputeSynVel(reg::RegToolsOpt* regopt) {
         }  // i2
     }  // i3
 }  // pragma omp parallel
-    ierr = v->RestoreArrays(p_vx1, p_vx2, p_vx3); CHKERRQ(ierr);
+    ierr = VecRestoreArray(v->m_X1, &p_vx1); CHKERRQ(ierr);
+    ierr = VecRestoreArray(v->m_X2, &p_vx2); CHKERRQ(ierr);
+    ierr = VecRestoreArray(v->m_X3, &p_vx3); CHKERRQ(ierr);
 
     // write computed vectorfield to file
     filename = "velocity-field" + regopt->m_FileNames.extension;
@@ -1220,7 +1490,6 @@ PetscErrorCode ComputeSynVel(reg::RegToolsOpt* regopt) {
  *******************************************************************/
 PetscErrorCode ConvertData(reg::RegToolsOpt* regopt) {
     PetscErrorCode ierr = 0;
-    std::string filename, path, extension;
     Vec m = NULL;
     reg::ReadWriteReg* readwrite = NULL;
     PetscFunctionBegin;
@@ -1236,9 +1505,8 @@ PetscErrorCode ConvertData(reg::RegToolsOpt* regopt) {
     ierr = ReadData(regopt, readwrite, m); CHKERRQ(ierr);
     ierr = reg::Assert(m != NULL, "null pointer"); CHKERRQ(ierr);
 
-    ierr = reg::GetFileName(path, filename, extension, regopt->m_FileNames.isc); CHKERRQ(ierr);
-    filename = path + "/" + filename + regopt->m_FileNames.extension;
-    ierr = readwrite->WriteR(m, filename); CHKERRQ(ierr);
+    // output file name: RegToolsOpt::CheckArguments
+    ierr = readwrite->WriteR(m, regopt->m_FileNames.xsc); CHKERRQ(ierr);
 
     regopt->Exit(__func__);
 
@@ -1283,19 +1551,30 @@ PetscErrorCode ApplySmoothing(reg::RegToolsOpt* regopt) {
     catch (std::bad_alloc&) {
         ierr = reg::ThrowError("allocation failed"); CHKERRQ(ierr);
     }
+    
+    ScalarType value;
+    std::stringstream ss;
+    
+    ierr = VecNorm(m, NORM_2, &value); CHKERRQ(ierr);
+    ss  << std::scientific << std::setw(14)
+        << std::left << "pre norm" << value;
+    ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
+    ss.str(std::string()); ss.clear();
 
     // apply smoothing
     ierr = preproc->Smooth(m, m); CHKERRQ(ierr);
+    
+    ierr = VecNorm(m, NORM_2, &value); CHKERRQ(ierr);
+    ss  << std::scientific << std::setw(14)
+        << std::left << "post norm" << value;
+    ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
+    ss.str(std::string()); ss.clear();
 
     // construct filename
     ierr = reg::GetFileName(path, filename, extension, regopt->m_FileNames.isc); CHKERRQ(ierr);
 
-    // if user set output path
-    if (!regopt->m_FileNames.xfolder.empty()){
-        path = regopt->m_FileNames.xfolder;
-    }
-
-    filename = path + "/" + filename + "_smooth" + regopt->m_FileNames.extension;
+    // next to the input image, or in the output folder (--output)
+    filename = regopt->OutputFileName(regopt->m_FileNames.isc, filename + "_smooth" + regopt->m_FileNames.extension);
 
     // write smooth image to file
     ierr = readwrite->WriteT(m, filename); CHKERRQ(ierr);
@@ -1308,7 +1587,5 @@ PetscErrorCode ApplySmoothing(reg::RegToolsOpt* regopt) {
 
     PetscFunctionReturn(ierr);
 }
-
-
 
 

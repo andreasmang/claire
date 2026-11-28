@@ -71,32 +71,41 @@ void printScalar(T x, std::string name) {
     PetscPrintf(PETSC_COMM_WORLD, msg.c_str());
 }
 
-void TestError(ScalarType *ref, ScalarType *eval, IntType nl, double *err, double *maxval) {
+// err: RMS error; maxval: largest |interpolated value|; linf: largest absolute error
+void TestError(ScalarType *ref, ScalarType *eval, IntType nl, double *err, double *maxval, double *linf = nullptr) {
   double error = 0;
   double max = 0;
+  double maxerr = 0;
   for (IntType i = 0; i < nl; ++i) {
     double local = static_cast<double>(ref[i]) - static_cast<double>(eval[i]);
     //PetscPrintf(PETSC_COMM_WORLD, "ref[i] = %f, eval[i] = %f\n", ref[i], eval[i]);
     double lmax = std::abs(eval[i]);
     if (lmax > max) max = lmax;
+    if (std::abs(local) > maxerr) maxerr = std::abs(local);
     error += local*local;
   }
   *err = sqrt(error/static_cast<double>(nl));
   *maxval = max;
+  if (linf != nullptr) *linf = maxerr;
 }
 
-void TestErrorMultiGPU(ScalarType *ref, ScalarType *eval, IntType nl, double *err, double *maxval) {
+// err: local sum of squared errors; maxval: max |eval|; linf: max |ref - eval|
+void TestErrorMultiGPU(ScalarType *ref, ScalarType *eval, IntType nl, double *err, double *maxval,
+                       double *linf = nullptr) {
   double error = 0;
   double max = 0;
+  double maxerr = 0;
   for (IntType i = 0; i < nl; ++i) {
     double local = static_cast<double>(ref[i]) - static_cast<double>(eval[i]);
     //PetscPrintf(PETSC_COMM_WORLD, "ref[i] = %f, eval[i] = %f\n", ref[i], eval[i]);
     double lmax = std::abs(eval[i]);
     if (lmax > max) max = lmax;
+    if (std::abs(local) > maxerr) maxerr = std::abs(local);
     error += local*local;
   }
   *err = error;
   *maxval = max;
+  if (linf != nullptr) *linf = maxerr;
 }
 
 
@@ -108,8 +117,9 @@ PetscErrorCode TestInterpolation(RegOpt *m_Opt) {
   PetscFunctionBegin;
   
   std::cout << "starting interpolation unit test" << std::endl;
-  
-  srand(time(0));
+
+  // fixed seed: the random query points (and so the result) are the same on every run
+  srand(1);
   
   IntType nx[3], istart[3], isize[3], nl;
   ScalarType hx[3], scale;
@@ -197,13 +207,18 @@ PetscErrorCode TestInterpolation(RegOpt *m_Opt) {
     cudaDeviceSynchronize();
   }
   
-  double error, max;
+  double error, max, linf;
   error = 0;
   max = 0;
-  
+  linf = 0;
+
+  // tolerances for the default setup (cubic interpolation, nx = 32); the test function
+  // contains frequencies up to 16, so these are discretization errors, not round-off
+  const bool default_order = (m_Opt->m_PDESolver.iporder == 3);
+
   ZeitGeist_define(INTERPOL);
   for (int i=0; i<100; ++i) {
-    double err, m;
+    double err, m, li;
     ZeitGeist_tick(INTERPOL);
     gpuInterp3D(pg, pq, pe, tmp1, tmp2, nx, nl, tex, m_Opt->m_PDESolver.iporder, &timer);
     //interp0(pg,pq1,pq2,pq3,pe,nx);
@@ -211,17 +226,23 @@ PetscErrorCode TestInterpolation(RegOpt *m_Opt) {
     ZeitGeist_tock(INTERPOL);
     cudaMemcpy(eval, pe, sizeof(ScalarType)*nl, cudaMemcpyDeviceToHost);
     cudaDeviceSynchronize();
-    TestError(ref, eval, nl, &err, &m);
+    TestError(ref, eval, nl, &err, &m, &li);
     error += err;
     max += m;
+    linf = std::max(linf, li);
   }
-  
+
   error /= 100;
   max /= 100;
-  
-  printf("On Grid\n");
-  std::cout << "\tthe interpolation has a RMS of " << error << std::endl;
-  std::cout << "\tabs max of interpolation is " << max << std::endl;
+
+  printf("Grid midpoints (x + h/2)\n");
+  std::cout << "\tthe interpolation has a RMS error of " << error << std::endl;
+  std::cout << "\tthe interpolation has a max error of " << linf << std::endl;
+  std::cout << "\tmax |interpolated value| is " << max << std::endl;
+  if (default_order) {
+    ierr = Check("interpolation, grid midpoints: RMS error", error, 2E-2); CHKERRQ(ierr);
+    ierr = Check("interpolation, grid midpoints: max error", linf, 5E-2); CHKERRQ(ierr);
+  }
   
   for (int i1 = 0; i1 < isize[0]; ++i1) {  // x1
       for (int i2 = 0; i2 < isize[1]; ++i2) {  // x2
@@ -270,10 +291,11 @@ PetscErrorCode TestInterpolation(RegOpt *m_Opt) {
   
   error = 0;
   max = 0;
-  
+  linf = 0;
+
   ZeitGeist_define(INTERPOL_RAND);
   for (int i=0; i<100; ++i) {
-    double err, m;
+    double err, m, li;
     ZeitGeist_tick(INTERPOL_RAND);
     gpuInterp3D(pg, pq, pe, tmp1, tmp2, nx, nl, tex, m_Opt->m_PDESolver.iporder, &timer);
     //interp0(pg,pq1,pq2,pq3,pe,nx);
@@ -281,22 +303,31 @@ PetscErrorCode TestInterpolation(RegOpt *m_Opt) {
     ZeitGeist_tock(INTERPOL_RAND);
     cudaMemcpy(eval, pe, sizeof(ScalarType)*nl, cudaMemcpyDeviceToHost);
     cudaDeviceSynchronize();
-    TestError(ref, eval, nl, &err, &m);
+    TestError(ref, eval, nl, &err, &m, &li);
     error += err;
     max += m;
+    linf = std::max(linf, li);
   }
-  
+
   error /= 100;
   max /= 100;
-  
-  printf("Random Eval\n");
-  std::cout << "\tthe interpolation has a RMS of " << error << std::endl;
-  std::cout << "\tabs max of interpolation is " << max << std::endl;
 
+  printf("Random points (x + U(-h,h))\n");
+  std::cout << "\tthe interpolation has a RMS error of " << error << std::endl;
+  std::cout << "\tthe interpolation has a max error of " << linf << std::endl;
+  std::cout << "\tmax |interpolated value| is " << max << std::endl;
+  if (default_order) {
+    ierr = Check("interpolation, random points: RMS error", error, 2E-2); CHKERRQ(ierr);
+    ierr = Check("interpolation, random points: max error", linf, 5E-2); CHKERRQ(ierr);
+  } else {
+    ierr = PetscPrintf(PETSC_COMM_WORLD, "  no tolerances for iporder != 3\n"); CHKERRQ(ierr);
+  }
+
+  // free the device buffers (this used to call cudaFree on the host pointers q1..q3)
   cudaFree(pg);
-  cudaFree(q1);
-  cudaFree(q2);
-  cudaFree(q3);
+  cudaFree(pq1);
+  cudaFree(pq2);
+  cudaFree(pq3);
   cudaFree(pe);
   cudaFree(tmp1);
   cudaFree(tmp2);
@@ -332,7 +363,7 @@ PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
   IntType nx[3], isize[3], istart[3];
   IntType nl = 1, ng = 1;
   ScalarType hx[3], scale;
-  double error=0, max=0;
+  double error=0, max=0, linf=0, global_linf=0;
   ScalarType m_GPUtime;
   int nghost = 3;
   IntType isize_g[3], istart_g[3];
@@ -471,7 +502,7 @@ PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
       // compute error in interpolation
       ierr = VecGetArray(ref, &p_ref);  CHKERRQ(ierr);
       ierr = VecGetArray(fout, &p_fout);  CHKERRQ(ierr);
-      TestErrorMultiGPU(p_ref, p_fout, nl, &error, &max);
+      TestErrorMultiGPU(p_ref, p_fout, nl, &error, &max, &linf);
       ierr = VecRestoreArray(fout, &p_fout); CHKERRQ(ierr);
       ierr = VecRestoreArray(ref, &p_ref); CHKERRQ(ierr);
     }
@@ -514,10 +545,17 @@ PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
   std::ostringstream ss;
   MPI_Reduce(&error, &global_error, 1, MPI_DOUBLE, MPI_SUM, 0, PETSC_COMM_WORLD);
   MPI_Reduce(&max, &global_max, 1, MPI_DOUBLE, MPI_MAX, 0, PETSC_COMM_WORLD);
+  MPI_Reduce(&linf, &global_linf, 1, MPI_DOUBLE, MPI_MAX, 0, PETSC_COMM_WORLD);
   global_error = sqrt(global_error/static_cast<double>(ng));
-  ss << "INTERP ERROR = " << global_error << "\n" << "MAX VALUE = " << global_max << "\n";
+  ss << "the interpolation has a RMS error of " << std::scientific << global_error
+     << " and a max error of " << global_linf << " (max |f| = " << global_max << ")\n";
   printOnMaster(ss.str());
   ss.str("");
+  // f = (sin^2(8x) + sin^2(2y) + sin^2(4z))/3 at deformed grid points (initializeGrid, caseid 0);
+  // sin^2(8x) is at the Nyquist frequency of a 32^3 grid. Baseline on 32^3 (2 and 4 ranks):
+  // RMS 1.9e-2, max 3.7e-2; on 64^3: RMS 9.6e-3, max 1.6e-2
+  ierr = Check("interpolation (multi-rank): RMS error", global_error, 5E-2); CHKERRQ(ierr);
+  ierr = Check("interpolation (multi-rank): max error", global_linf, 1E-1); CHKERRQ(ierr);
   
   bool write_to_file = false;
   

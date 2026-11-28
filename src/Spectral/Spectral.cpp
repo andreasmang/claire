@@ -166,6 +166,7 @@ PetscErrorCode Spectral::SetupFFT() {
       }
 #ifdef REG_HAS_MPICUDA
       ierr = AllocateOnce(m_plan, this->m_Opt->m_Domain.mpicomm, true); CHKERRQ(ierr);
+      //ierr = AllocateOnce(m_plan, this->m_Opt->m_Domain.mpicomm, false); CHKERRQ(ierr);
 #else
       ierr = AllocateOnce(m_plan, this->m_Opt->m_Domain.mpicomm, false); CHKERRQ(ierr);
 #endif
@@ -352,15 +353,15 @@ PetscErrorCode Spectral::HighPassFilter(ComplexType *xHat, ScalarType pct) {
     PetscFunctionReturn(ierr);
 }
 
-PetscErrorCode Spectral::Norm(ScalarType &norm, ComplexType *x, Spectral* size) {
+PetscErrorCode Spectral::Norm(ScalarType &norm, ComplexType *x, Spectral* size, ScalarType* work) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
   
-  ScalarType *pWS[3];
+  //ScalarType *pWS[3];
   
-  this->m_WorkVecField->GetArraysWrite(pWS);
+  //this->m_WorkVecField->GetArraysWrite(pWS);
   
-  this->m_kernel.pWS = pWS[0];
+  this->m_kernel.pWS = work;//pWS[0];
   
   ScalarType lnorm = 0;
   
@@ -378,7 +379,30 @@ PetscErrorCode Spectral::Norm(ScalarType &norm, ComplexType *x, Spectral* size) 
   
   norm = lnorm;
   
-  this->m_WorkVecField->RestoreArrays();
+  //this->m_WorkVecField->RestoreArrays();
+
+  PetscFunctionReturn(ierr);
+}
+
+PetscErrorCode Spectral::Spectrum(ScalarType &spectrum, ComplexType *x, IntType *f_min, IntType *f_max, ScalarType* work) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+  
+  //ScalarType *pWS[3];
+  
+  //this->m_WorkVecField->GetArraysWrite(pWS);
+  
+  this->m_kernel.pWS = work;//pWS[0];
+  
+  ScalarType lnorm = 0;
+  
+  this->m_kernel.Spectrum(lnorm, x, f_min, f_max);
+  
+  MPI_Allreduce(MPI_IN_PLACE, &lnorm, 1, MPIU_REAL, MPI_SUM, PETSC_COMM_WORLD);
+  
+  spectrum = lnorm;
+  
+  //this->m_WorkVecField->RestoreArrays();
 
   PetscFunctionReturn(ierr);
 }
@@ -457,6 +481,14 @@ PetscErrorCode Spectral::Scale(ComplexType *x, ScalarType scale) {
     PetscFunctionReturn(ierr);
 }
 
+PetscErrorCode Spectral::Nyquist(ComplexType *x) {
+    PetscErrorCode ierr = 0;
+    PetscFunctionBegin;
+    
+    ierr = this->m_kernel.Nyquist(x); CHKERRQ(ierr);
+
+    PetscFunctionReturn(ierr);
+}
 
 }  // end of namespace
 

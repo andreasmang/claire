@@ -86,7 +86,7 @@ class OptimizationProblem {
     virtual PetscErrorCode ApplyInvRegularizationOperator(Vec, Vec, bool flag = false) = 0;
     
     /*! apply inverse H(v=0) */
-    virtual PetscErrorCode ApplyInvHessian(Vec, Vec, VecField*, bool first=false, bool twolevel=false, Preprocessing *preproc=nullptr) = 0;
+    virtual PetscErrorCode ApplyInvHessian(Vec, Vec, bool first=false, bool twolevel=false) = 0;
     
     virtual PetscErrorCode SymTwoLevelHessMatVec(Vec, Vec) = 0;
 
@@ -133,8 +133,13 @@ class OptimizationProblem {
     virtual PetscErrorCode CheckBounds(Vec, bool&) = 0;
 
     /*! check gradient (derivative check via taylor expansion) */
-    PetscErrorCode DerivativeCheckGradient(void);
-    PetscErrorCode DerivativeCheckHessian(void);
+    /*! relerr (optional): gradient: worst |fd/(w'g) - 1| along w = g/||g||, with fd a central
+        difference of the objective; hessian: relative error of w'Hw against a second-order
+        central difference (best agreement over a few step sizes) */
+    PetscErrorCode DerivativeCheckGradient(ScalarType* relerr = NULL);
+    /*! relerr: w'Hw vs the curvature of the objective; relerrgrad: w'Hw vs the
+        derivative of the computed gradient (both: best over a few step sizes) */
+    PetscErrorCode DerivativeCheckHessian(ScalarType* relerr = NULL, ScalarType* relerrgrad = NULL);
     PetscErrorCode DerivativeCheckHessianFD(void);
 
     /*! check if hessian is symmetric */

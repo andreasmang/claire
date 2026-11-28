@@ -22,6 +22,7 @@
 
 
 
+#include <fstream>
 
 #include "ReadWriteReg.hpp"
 
@@ -29,9 +30,6 @@
 
 
 namespace reg {
-
-
-
 
 /********************************************************************
  * @brief default constructor
@@ -312,7 +310,7 @@ PetscErrorCode ReadWriteReg::ReadT(Vec* x, std::vector< std::string > filenames)
     ierr = VecMax(*x, NULL, &maxval); CHKERRQ(ierr);
     this->m_TemplateImage.minval = minval;
     this->m_TemplateImage.maxval = maxval;
-
+    
     this->m_Opt->Exit(__func__);
 
     PetscFunctionReturn(ierr);
@@ -357,7 +355,7 @@ PetscErrorCode ReadWriteReg::Read(Vec* x, std::vector< std::string > filenames) 
             ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
             ss.clear(); ss.str(std::string());
         }
-
+        
         // read component
         this->m_FileName = filename;
         ierr = this->Read(&xk); CHKERRQ(ierr);
@@ -372,10 +370,9 @@ PetscErrorCode ReadWriteReg::Read(Vec* x, std::vector< std::string > filenames) 
         ng = this->m_Opt->m_Domain.ng;
 
         if (*x == NULL) {
-            ierr = VecCreate(PETSC_COMM_WORLD, x); CHKERRQ(ierr);
-            ierr = VecSetSizes(*(x), nl*nc, ng*nc); CHKERRQ(ierr);
-            ierr = VecSetType(*(x), VECSTANDARD); CHKERRQ(ierr);
-            //ierr = VecCreate(*x, nc*nl, nc*ng); CHKERRQ(ierr);
+            // a vector of the solver's type (VECCUDA in the GPU build): the solver reads it on
+            // the GPU, which fails silently for a host vector on more than one rank
+            ierr = VecCreate(*x, nc*nl, nc*ng); CHKERRQ(ierr);
         }
 
         ierr = VecGetArray(*x, &p_x); CHKERRQ(ierr);
@@ -727,6 +724,20 @@ PetscErrorCode ReadWriteReg::Write(Vec x) {
     ierr = Assert(x != NULL, "null pointer"); CHKERRQ(ierr);
     ierr = Assert(!this->m_FileName.empty(), "filename not set"); CHKERRQ(ierr);
 
+    // fail if the file cannot be written: the NIfTI library only prints a message and goes on
+    {
+        int rank = 0, writable = 1;
+        MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+        if (rank == 0) {
+            std::ofstream file(this->m_FileName.c_str(), std::ios::out | std::ios::app | std::ios::binary);
+            writable = file.is_open() ? 1 : 0;
+        }
+        MPI_Bcast(&writable, 1, MPI_INT, 0, PETSC_COMM_WORLD);
+        if (!writable) {
+            ierr = ThrowError("cannot write " + this->m_FileName + " (does the folder exist?)"); CHKERRQ(ierr);
+        }
+    }
+
     if (this->m_FileName.find(".nii") != std::string::npos) {
 #ifdef REG_HAS_NIFTI
         ierr = this->WriteNII(x); CHKERRQ(ierr);
@@ -922,10 +933,8 @@ PetscErrorCode ReadWriteReg::ReadNII(Vec* x) {
     //    ierr = VecDestroy(x); CHKERRQ(ierr); *x = NULL;
     //}
     if (*x == NULL) {
-      //ierr = VecCreate(*x, nl, ng); CHKERRQ(ierr);
-      ierr = VecCreate(PETSC_COMM_WORLD, x); CHKERRQ(ierr);
-      ierr = VecSetSizes(*(x), nl, ng); CHKERRQ(ierr);
-      ierr = VecSetType(*(x), VECSTANDARD); CHKERRQ(ierr);
+      // a vector of the solver's type (see the reader for several files)
+      ierr = VecCreate(*x, nl, ng); CHKERRQ(ierr);
     }
 
     // compute offset and number of entries to send
@@ -1511,10 +1520,8 @@ PetscErrorCode ReadWriteReg::ReadBIN(Vec* x) {
     nl = this->m_Opt->m_Domain.nl;
     ng = this->m_Opt->m_Domain.ng;
     if (*x == NULL) {
-      //ierr = VecCreate(*x, nl, ng); CHKERRQ(ierr);
-      ierr = VecCreate(PETSC_COMM_WORLD, x); CHKERRQ(ierr);
-      ierr = VecSetSizes(*(x), nl, ng); CHKERRQ(ierr);
-      ierr = VecSetType(*(x), VECSTANDARD); CHKERRQ(ierr);
+      // a vector of the solver's type (see the reader for several files)
+      ierr = VecCreate(*x, nl, ng); CHKERRQ(ierr);
     }
 
     ierr = PetscViewerBinaryOpen(PETSC_COMM_WORLD, this->m_FileName.c_str(), FILE_MODE_READ, &viewer); CHKERRQ(ierr);
@@ -1562,33 +1569,49 @@ PetscErrorCode ReadWriteReg::WriteBIN(Vec x) {
  * @brief write netcdf to file
  *******************************************************************/
 #ifdef REG_HAS_PNETCDF
+
 PetscErrorCode ReadWriteReg::ReadNC(Vec* x) {
     PetscErrorCode ierr = 0;
-    int rank, ncerr, fileid, ndims, nvars, ngatts, unlimited, varid[1];
+    int rank, ncerr, fileid, ndims, nvars, ngatts, unlimited, varid[1], dimid[3];
     IntType nl, ng;
     ScalarType *p_x = NULL;
     MPI_Offset istart[3], isize[3];
+    MPI_Offset nx[3];
     PetscFunctionBegin;
 
     MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
-
-    //if ((*x) != NULL) {ierr = VecDestroy(x); CHKERRQ(ierr); *x = NULL;}
-
-    if (!this->m_Opt->m_SetupDone) {
-        ierr = this->m_Opt->DoSetup(); CHKERRQ(ierr);
-    }
-    nl = this->m_Opt->m_Domain.nl;
-    ng = this->m_Opt->m_Domain.ng;
-    if (*x == NULL) {
-      //ierr = VecCreate(*x, nl, ng); CHKERRQ(ierr);
-      ierr = VecCreate(PETSC_COMM_WORLD, x); CHKERRQ(ierr);
-      ierr = VecSetSizes(*(x), nl, ng); CHKERRQ(ierr);
-      ierr = VecSetType(*(x), VECSTANDARD); CHKERRQ(ierr);
-    }
-
+    
     // open file
     ncerr = ncmpi_open(PETSC_COMM_WORLD,this->m_FileName.c_str(), NC_NOWRITE, MPI_INFO_NULL, &fileid);
     ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    
+    // get dimension ids 
+    ncerr = ncmpi_inq_dimid(fileid, "x", &dimid[0]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    ncerr = ncmpi_inq_dimid(fileid, "y", &dimid[1]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    ncerr = ncmpi_inq_dimid(fileid, "z", &dimid[2]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+  
+    // get global dimension lengths
+    ncerr = ncmpi_inq_dimlen(fileid, dimid[0], &nx[0]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    ncerr = ncmpi_inq_dimlen(fileid, dimid[1], &nx[1]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    ncerr = ncmpi_inq_dimlen(fileid, dimid[2], &nx[2]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    
+    // assign to options
+    for (int i=0; i<3; ++i) {
+      this->m_Opt->m_Domain.nx[i] = nx[i];
+    }
+
+    // Setup the problem dimensions
+    if (!this->m_Opt->m_SetupDone) {
+        ierr = this->m_Opt->DoSetup(); CHKERRQ(ierr);
+    }
+
+    nl = this->m_Opt->m_Domain.nl;
+    ng = this->m_Opt->m_Domain.ng;
+
+    if (*x == NULL) {
+      // a vector of the solver's type (see the reader for several files)
+      ierr = VecCreate(*x, nl, ng); CHKERRQ(ierr);
+    }
 
     // query info about field named "data"
     ncerr = ncmpi_inq(fileid, &ndims, &nvars, &ngatts, &unlimited);
@@ -1608,7 +1631,7 @@ PetscErrorCode ReadWriteReg::ReadNC(Vec* x) {
     ncerr = ncmpi_get_vara_all(fileid, varid[0], istart, isize, p_x, nl, MPIU_SCALAR);
     ierr = NCERRQ(ncerr); CHKERRQ(ierr);
     ierr = VecRestoreArray(*x, &p_x); CHKERRQ(ierr);
-
+    
     ncerr=ncmpi_close(fileid);
 
     PetscFunctionReturn(ierr);

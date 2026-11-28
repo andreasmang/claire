@@ -94,7 +94,7 @@ PetscErrorCode Preprocessing::Initialize() {
     this->m_RecvRequest = nullptr;
 
     this->m_OverlapMeasures = nullptr;
-    
+
     this->m_transform_fft = nullptr;
     this->m_coarse_fft = nullptr;
     this->m_fine_fft = nullptr;
@@ -139,7 +139,7 @@ PetscErrorCode Preprocessing::ClearMemory() {
         accfft_destroy_plan(this->m_FFTCoarsePlan);
         this->m_FFTCoarsePlan = nullptr;
     }*/
-    
+
     if (this->m_transform_fft) {
       ierr = Free(this->m_transform_fft->fft); CHKERRQ(ierr);
     }
@@ -366,7 +366,7 @@ PetscErrorCode Preprocessing::SetupGridChangeOps(IntType* nx_f, IntType* nx_c) {
         if (this->m_Opt->m_Verbosity > 2) {
             ierr = DbgMsg("initializing fft plan (coarse grid)"); CHKERRQ(ierr);
         }
-        
+
         ierr = AllocateMemoryOnce(p_xcd, nalloc_c); CHKERRQ(ierr);
         ierr = AllocateMemoryOnce(p_xcdhat, nalloc_c); CHKERRQ(ierr);
 
@@ -405,7 +405,7 @@ PetscErrorCode Preprocessing::Labels2MultiCompImage(Vec m, Vec labelmap, int lbl
     nc = this->m_Opt->m_Domain.nc;
     nl = this->m_Opt->m_Domain.nl;
 
-    ierr = Assert(1 == static_cast<unsigned int>(nc), "size mismatch"); CHKERRQ(ierr);
+//    ierr = Assert(1 == static_cast<unsigned int>(nc), "size mismatch"); CHKERRQ(ierr);
 
     // now assign the individual labels to the
     // individual components
@@ -470,6 +470,7 @@ PetscErrorCode Preprocessing::Labels2MultiCompImage(Vec m, Vec labelmap) {
 
     PetscFunctionReturn(ierr);
 }
+
 
 /*
 PetscErrorCode Preprocessing::Labels2MultiCompImage(Vec m, Vec labelmap) {
@@ -558,6 +559,7 @@ PetscErrorCode Preprocessing::Labels2MultiCompImage(Vec m, Vec labelmap) {
 }
 */
 
+
 PetscErrorCode Preprocessing::EnsurePatitionOfUnity(Vec m) {
     PetscErrorCode ierr = 0;
     IntType nl, nc;
@@ -619,6 +621,42 @@ PetscErrorCode Preprocessing::EnsurePatitionOfUnity(Vec m) {
 
 
 /********************************************************************
+ * @brief get labels in array
+ * @param labelmap labels
+ *******************************************************************/
+PetscErrorCode Preprocessing::GetLabels(Vec labelmap) {
+    PetscErrorCode ierr = 0;
+    ScalarType *p_labels = nullptr;
+    IntType nlabels;
+    int bckglbl;
+
+    PetscFunctionBegin;
+
+    this->m_Opt->Enter(__func__);
+
+    ierr = reg::DbgMsg("identifying available labels"); CHKERRQ(ierr);
+
+    // find label values
+    ierr = VecUniqueEntries(labelmap, &nlabels, &p_labels); CHKERRQ(ierr);
+
+    bckglbl = this->m_Opt->m_BckgLabelID;
+
+    // assign available label values
+    for (int i = 0; i < (int)nlabels; ++i){
+        int label = static_cast<int>(p_labels[i]);
+        // excude background from labels (default is 0)
+        if (bckglbl !=  label) {
+            this->m_Opt->m_LabelIDs.push_back( label );
+        }
+    }
+
+    this->m_Opt->Exit(__func__);
+
+    PetscFunctionReturn(ierr);
+}
+
+
+/********************************************************************
  * @brief convert smooth multi-component image to sharp label image
  * @param labelim label image
  * @param multi-component image
@@ -644,11 +682,11 @@ PetscErrorCode Preprocessing::MultiCompImage2Labels(Vec labelim, Vec mmax, Vec m
     ierr = VecGetArray(mmax, &p_max); CHKERRQ(ierr);
     for (IntType i = 0; i < nl; ++i) {
         if (p_m[i] > p_max[i]) {
-          if (label >= 0)
-            p_labels[i] = this->m_Opt->m_LabelIDs[label];
-          else
-            p_labels[i] = 0;
-          p_max[i] = p_m[i];
+            if (label >= 0)
+                p_labels[i] = this->m_Opt->m_LabelIDs[label];
+            else
+                p_labels[i] = 0;
+            p_max[i] = p_m[i];
         }
     }
     ierr = VecRestoreArray(mmax, &p_max); CHKERRQ(ierr);
@@ -919,10 +957,10 @@ PetscErrorCode Preprocessing::Restrict(Vec* x_c, Vec x_f, IntType* nx_c, IntType
     IntType n  = this->m_osizeC[0];
     n *= this->m_osizeC[1];
     n *= this->m_osizeC[2];
-    
+
     ZeitGeist_define(FFT_2LEVEL);
     ZeitGeist_tick(FFT_2LEVEL);
-    
+
 #ifndef REG_HAS_CUDA
     // compute fft of data on fine grid
     ierr = GetRawPointerRead(x_f, &p_xf); CHKERRQ(ierr);
@@ -942,7 +980,7 @@ PetscErrorCode Preprocessing::Restrict(Vec* x_c, Vec x_f, IntType* nx_c, IntType
         this->m_XHatCoarse[l][1] = 0.0;
     }
 } // #pragma omp parallel
-    
+
     this->m_XHatFine.ReadWriteHost();
 
     // compute indices
@@ -955,7 +993,7 @@ PetscErrorCode Preprocessing::Restrict(Vec* x_c, Vec x_f, IntType* nx_c, IntType
     ScalarType scale = this->m_FFTFineScale;
     IntType k_c[3], i_c[3];
     IntType nr, os_recv, nyqfreqid[3];
-    
+
     for (int i = 0; i < 3; ++i) {
         ScalarType value = static_cast<ScalarType>(nx_c[i])/2.0;
         nyqfreqid[i] = static_cast<IntType>(std::ceil(value));
@@ -1022,21 +1060,25 @@ PetscErrorCode Preprocessing::Restrict(Vec* x_c, Vec x_f, IntType* nx_c, IntType
     nc *= this->m_fine_fft->osize[2];
     ComplexType *data_f = this->m_fine_fft->fft->m_WorkSpace;
     ComplexType *data_c = &this->m_fine_fft->fft->m_WorkSpace[nc];
-    
+
     ierr = GetRawPointerRead(x_f, &p_xf); CHKERRQ(ierr);
     ierr = this->m_fine_fft->fft->FFT_R2C(p_xf, data_f); CHKERRQ(ierr);
     ierr = RestoreRawPointerRead(x_f, &p_xf); CHKERRQ(ierr);
-    
+
     ierr = this->m_fine_fft->fft->Restrict(data_c, data_f, this->m_coarse_fft->fft); CHKERRQ(ierr);
+    //ierr = this->m_coarse_fft->fft->Scale(data_f, this->m_FFTFineScale); CHKERRQ(ierr);
     ierr = this->m_coarse_fft->fft->Scale(data_c, this->m_FFTFineScale); CHKERRQ(ierr);
-    
+    //ierr = this->m_coarse_fft->fft->Nyquist(data_c); CHKERRQ(ierr);
+    //ierr = this->m_coarse_fft->fft->Nyquist(data_f); CHKERRQ(ierr);
+
     ierr = GetRawPointerWrite(*x_c, &p_xc); CHKERRQ(ierr);
     ierr = this->m_coarse_fft->fft->FFT_C2R(data_c, p_xc); CHKERRQ(ierr);
+    //ierr = this->m_coarse_fft->fft->FFT_C2R(data_f, p_xc); CHKERRQ(ierr);
     ierr = RestoreRawPointerWrite(*x_c, &p_xc); CHKERRQ(ierr);
 #endif
-    
+
     ZeitGeist_tock(FFT_2LEVEL);
-    
+
     if (this->m_Opt->m_Verbosity > 2) {
         ierr = DebugInfo(*x_c, "coarse data", __LINE__, __FILE__); CHKERRQ(ierr);
         //{
@@ -1044,17 +1086,17 @@ PetscErrorCode Preprocessing::Restrict(Vec* x_c, Vec x_f, IntType* nx_c, IntType
         //  rw.Write(*x_c,"coarsegrid.nc");
         //}
     }
-    
+
     // set fft timers
     this->m_Opt->IncreaseFFTTimers(timer);
 
     // increment counter
     this->m_Opt->IncrementCounter(FFT, 2);
-    
+
     //ierr = ThrowError("Debug Stop"); CHKERRQ(ierr);
 
     this->m_Opt->Exit(__func__);
-    
+
     PetscFunctionReturn(ierr);
 }
 
@@ -1318,7 +1360,8 @@ PetscErrorCode Preprocessing::GridChangeCommIndices() {
         ns = this->m_NumSend[i];
         os_send = this->m_OffsetSend[i];
         if (ns > 0) {
-            ierr = Assert(&this->m_FourierIndicesSendF[3*os_send] != nullptr, "null pointer"); CHKERRQ(ierr);
+            // check the array itself (the address of an element is never null)
+            ierr = Assert(this->m_FourierIndicesSendF != nullptr, "null pointer"); CHKERRQ(ierr);
             merr = MPI_Isend(&this->m_FourierIndicesSendF[3*os_send],
                              3*ns, MPIU_INT, i_send, 0, PETSC_COMM_WORLD,
                              &this->m_SendRequest[i_send]);
@@ -1328,7 +1371,7 @@ PetscErrorCode Preprocessing::GridChangeCommIndices() {
         nr = this->m_NumRecv[i];
         os_recv = this->m_OffsetRecv[i];
         if (nr > 0) {
-            ierr = Assert(&this->m_FourierIndicesRecvF[3*os_recv] != nullptr, "null pointer"); CHKERRQ(ierr);
+            ierr = Assert(this->m_FourierIndicesRecvF != nullptr, "null pointer"); CHKERRQ(ierr);
             merr = MPI_Irecv(&this->m_FourierIndicesRecvF[3*os_recv],
                              3*nr, MPIU_INT, i_recv, 0, PETSC_COMM_WORLD,
                              &this->m_RecvRequest[i_recv]);
@@ -1458,7 +1501,7 @@ PetscErrorCode Preprocessing::GridChangeCommDataRestrict() {
         if (this->m_ResetGridChangeOps) {
             ierr = FreeArray(this->m_FourierCoeffRecvF); CHKERRQ(ierr);
         }
-        
+
         ierr = AllocateArrayOnce(this->m_FourierCoeffRecvF, this->m_nAllocRecv*2); CHKERRQ(ierr);
     }
 
@@ -1697,16 +1740,16 @@ PetscErrorCode Preprocessing::Prolong(Vec* x_f, Vec x_c, IntType* nx_f, IntType*
 
     ZeitGeist_define(FFT_2LEVEL);
     ZeitGeist_tick(FFT_2LEVEL);
-    
+
 #ifndef REG_HAS_CUDA
     ScalarType coeff[2];
     IntType os_send, k_f[3], i_f[3], nyqfreqid[3];
-    
+
     for (int i = 0; i < 3; ++i) {
         ScalarType value = static_cast<ScalarType>(nx_c[i])/2.0;
         nyqfreqid[i] = static_cast<IntType>(std::ceil(value));
     }
-  
+
     // compute fft of data on fine grid
     ierr = GetRawPointerRead(x_c, &p_xc); CHKERRQ(ierr);
     ierr = this->m_coarse_fft->fft->FFT_R2C(p_xc, this->m_XHatCoarse.WriteDevice()); CHKERRQ(ierr);
@@ -1725,7 +1768,7 @@ PetscErrorCode Preprocessing::Prolong(Vec* x_f, Vec x_c, IntType* nx_f, IntType*
         this->m_XHatFine[l][1] = 0.0;
     }
 } // pragma omp parallel
-    
+
     this->m_XHatCoarse.ReadWriteHost();
 
     // compute indices for mapping from coarse grid to fine grid
@@ -1799,23 +1842,24 @@ PetscErrorCode Preprocessing::Prolong(Vec* x_f, Vec x_c, IntType* nx_f, IntType*
     ierr = GetRawPointerRead(x_c, &p_xc); CHKERRQ(ierr);
     ierr = this->m_coarse_fft->fft->FFT_R2C(p_xc, data_c); CHKERRQ(ierr);
     ierr = RestoreRawPointerRead(x_c, &p_xc); CHKERRQ(ierr);
-    
+
     ierr = this->m_coarse_fft->fft->Scale(data_c, this->m_FFTCoarseScale); CHKERRQ(ierr);
     ierr = this->m_fine_fft->fft->Prolong(data_f, data_c, this->m_coarse_fft->fft); CHKERRQ(ierr);
-    
+    //ierr = this->m_fine_fft->fft->Nyquist(data_f); CHKERRQ(ierr);
+
     ierr = GetRawPointerWrite(*x_f, &p_xf); CHKERRQ(ierr);
     ierr = this->m_fine_fft->fft->FFT_C2R(data_f, p_xf); CHKERRQ(ierr);
     ierr = RestoreRawPointerWrite(*x_f, &p_xf); CHKERRQ(ierr);
 #endif
-    
+
     ZeitGeist_tock(FFT_2LEVEL);
-    
+
     // set fft timeri
     this->m_Opt->IncreaseFFTTimers(timer);
 
     // increment counter
     this->m_Opt->IncrementCounter(FFT, 2);
-    
+
     if (this->m_Opt->m_Verbosity > 2) {
         ierr = DebugInfo(*x_f, "fine data", __LINE__, __FILE__); CHKERRQ(ierr);
     }
@@ -1895,7 +1939,7 @@ PetscErrorCode Preprocessing::ApplyRectFreqFilter(Vec xflt, Vec x, ScalarType pc
     //accfft_execute_r2c_t(this->m_Opt->m_FFT.plan, const_cast<ScalarType*>(p_x), this->m_XHat.WriteDevice(), timer);
     ierr = RestoreRawPointerRead(x, &p_x); CHKERRQ(ierr);
     //ierr = this->m_XHat.CopyDeviceToHost(); CHKERRQ(ierr);
-    
+
     if (lowpass) {
       ierr = this->m_Opt->m_FFT.fft->LowPassFilter(this->m_XHat.ReadWriteDevice(), pct); CHKERRQ(ierr);
     } else {
@@ -1989,6 +2033,25 @@ PetscErrorCode Preprocessing::Smooth(Vec xs, Vec x, IntType nc) {
 /********************************************************************
  * @brief apply gaussian smoothing operator to input data
  *******************************************************************/
+PetscErrorCode Preprocessing::Smooth(Vec x, IntType nc) {
+    PetscErrorCode ierr = 0;
+
+    PetscFunctionBegin;
+
+    this->m_Opt->Enter(__func__);
+
+    ierr = Assert(x != nullptr, "null pointer"); CHKERRQ(ierr);
+
+    ierr = this->GaussianSmoothing(x, nc); CHKERRQ(ierr);
+
+    this->m_Opt->Exit(__func__);
+
+    PetscFunctionReturn(ierr);
+}
+
+/********************************************************************
+ * @brief apply gaussian smoothing operator to input data
+ *******************************************************************/
 PetscErrorCode Preprocessing::GaussianSmoothing(Vec xs, Vec x, IntType nc) {
     PetscErrorCode ierr = 0;
     IntType nl;
@@ -2024,7 +2087,7 @@ PetscErrorCode Preprocessing::GaussianSmoothing(Vec xs, Vec x, IntType nc) {
         ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
         ss.clear(); ss.str(std::string());
     }
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
         ScalarType norm;
         ierr = VecNorm(x, NORM_2, &norm);
@@ -2039,16 +2102,16 @@ PetscErrorCode Preprocessing::GaussianSmoothing(Vec xs, Vec x, IntType nc) {
         c[i] = this->m_Opt->m_Sigma[i]*this->m_Opt->m_Domain.hx[i];
         c[i] *= c[i];
     }
-    
+
     ierr = GetRawPointerRead(x, &p_x); CHKERRQ(ierr);
     ierr = GetRawPointerWrite(xs, &p_xs); CHKERRQ(ierr);
 
     for (IntType k = 0; k < nc; ++k) {
         // compute fft
         //ierr = VecGetArray(x, &p_x); CHKERRQ(ierr);
-       
+
         ierr = spectral->GaussianFilter(p_xs + k*nl, p_x + k*nl, c); CHKERRQ(ierr);
-        
+
         /*ierr = GetRawPointerRead(x, &p_x); CHKERRQ(ierr);
         accfft_execute_r2c_t(this->m_Opt->m_FFT.plan, const_cast<ScalarType*>(p_x + k*nl), this->m_XHat.WriteDevice(), timer);
         ierr = RestoreRawPointerRead(x, &p_x); CHKERRQ(ierr);
@@ -2093,10 +2156,10 @@ PetscErrorCode Preprocessing::GaussianSmoothing(Vec xs, Vec x, IntType nc) {
         //ierr = VecRestoreArray(xs, &p_xs); CHKERRQ(ierr);
         ierr = RestoreRawPointerReadWrite(xs, &p_xs); CHKERRQ(ierr);*/
     }
-    
+
     ierr = RestoreRawPointerRead(x, &p_x); CHKERRQ(ierr);
     ierr = RestoreRawPointerWrite(xs, &p_xs); CHKERRQ(ierr);
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
         ScalarType norm;
         ierr = VecNorm(xs, NORM_2, &norm);
@@ -2104,11 +2167,82 @@ PetscErrorCode Preprocessing::GaussianSmoothing(Vec xs, Vec x, IntType nc) {
         ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
         ss.clear(); ss.str(std::string());
     }
-    
+
     // increment fft timer
     //this->m_Opt->IncreaseFFTTimers(timer);
     //this->m_Opt->IncrementCounter(FFT, 2);
-    
+
+    ierr = Free(spectral); CHKERRQ(ierr);
+
+    this->m_Opt->Exit(__func__);
+
+    PetscFunctionReturn(ierr);
+}
+
+/********************************************************************
+ * @brief apply gaussian smoothing operator to input data
+ *******************************************************************/
+PetscErrorCode Preprocessing::GaussianSmoothing(Vec x, IntType nc) {
+    PetscErrorCode ierr = 0;
+    IntType nl;
+    std::stringstream ss;
+    ScalarType c[3]; //, nx[3];
+    ScalarType *p_x = nullptr;
+    DifferentiationSM *spectral = nullptr;
+
+    PetscFunctionBegin;
+
+    this->m_Opt->Enter(__func__);
+
+    ierr = Assert(x != nullptr, "null pointer"); CHKERRQ(ierr);
+
+    // get local pencil size and allocation size
+    nl     = this->m_Opt->m_Domain.nl;
+
+    ierr = AllocateOnce(spectral, this->m_Opt);
+
+    if (this->m_Opt->m_Verbosity > 1) {
+        ss << "applying smoothing: ("
+           << this->m_Opt->m_Sigma[0]
+           << ", " << this->m_Opt->m_Sigma[1]
+           << ", " << this->m_Opt->m_Sigma[2] << ")";
+        ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
+        ss.clear(); ss.str(std::string());
+    }
+
+    if (this->m_Opt->m_Verbosity > 3) {
+        ScalarType norm;
+        ierr = VecNorm(x, NORM_2, &norm);
+        ss << "norm: " << norm;
+        ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
+        ss.clear(); ss.str(std::string());
+    }
+
+    // get parameters
+    for (int i = 0; i < 3; ++i) {
+        // sigma is provided by user in # of grid points
+        c[i] = this->m_Opt->m_Sigma[i]*this->m_Opt->m_Domain.hx[i];
+        c[i] *= c[i];
+    }
+
+    ierr = GetRawPointerReadWrite(x, &p_x); CHKERRQ(ierr);
+
+    for (IntType k = 0; k < nc; ++k) {
+        // compute fft
+        //ierr = VecGetArray(x, &p_x); CHKERRQ(ierr);
+        ierr = spectral->GaussianFilter(p_x + k*nl, p_x + k*nl, c); CHKERRQ(ierr);
+    }
+
+    ierr = RestoreRawPointerReadWrite(x, &p_x); CHKERRQ(ierr);
+
+    if (this->m_Opt->m_Verbosity > 3) {
+        ScalarType norm;
+        ierr = VecNorm(x, NORM_2, &norm);
+        ss << "norm: " << norm;
+        ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
+        ss.clear(); ss.str(std::string());
+    }
+
     ierr = Free(spectral); CHKERRQ(ierr);
 
     this->m_Opt->Exit(__func__);

@@ -105,7 +105,7 @@ PetscErrorCode DistanceMeasureSL2::EvaluateFunctional(ScalarType* D) {
 
     ierr = Assert(this->m_StateVariable != NULL, "null pointer"); CHKERRQ(ierr);
     ierr = Assert(this->m_ReferenceImage != NULL, "null pointer"); CHKERRQ(ierr);
-    ierr = Assert(this->m_WorkScaField != NULL, "null pointer"); CHKERRQ(ierr);
+    ierr = Assert(this->m_WorkScaField1 != NULL, "null pointer"); CHKERRQ(ierr);
 
     // get sizes
     nt = this->m_Opt->m_Domain.nt;
@@ -115,7 +115,7 @@ PetscErrorCode DistanceMeasureSL2::EvaluateFunctional(ScalarType* D) {
 
     ierr = this->m_StateVariable->GetArrayRead(kernel.pM, 0, nt); CHKERRQ(ierr);
     ierr = this->m_ReferenceImage->GetArrayRead(kernel.pMr); CHKERRQ(ierr);
-    ierr = this->m_WorkScaField->GetArray(kernel.res); CHKERRQ(ierr);
+    ierr = this->m_WorkScaField1->GetArray(kernel.res); CHKERRQ(ierr);
 
     ierr = GetRawPointerRead(this->m_ObjWts, &kernel.pWts); CHKERRQ(ierr);
 
@@ -135,7 +135,7 @@ PetscErrorCode DistanceMeasureSL2::EvaluateFunctional(ScalarType* D) {
 
     ierr = this->m_ReferenceImage->RestoreArray(); CHKERRQ(ierr);
     ierr = this->m_StateVariable->RestoreArray(); CHKERRQ(ierr);
-    ierr = this->m_WorkScaField->RestoreArray(); CHKERRQ(ierr);
+    ierr = this->m_WorkScaField1->RestoreArray(); CHKERRQ(ierr);
     ierr = RestoreRawPointerRead(this->m_ObjWts, &kernel.pWts); CHKERRQ(ierr);
 
     // objective value
@@ -244,14 +244,21 @@ PetscErrorCode DistanceMeasureSL2::SetFinalConditionIAE() {
     nt = this->m_Opt->m_Domain.nt;
     kernel.nc = this->m_Opt->m_Domain.nc;
     kernel.nl = this->m_Opt->m_Domain.nl;
+    
+    bool inplace = (this->m_IncAdjointVariable == this->m_IncStateVariable);
 
     // index for final condition
     if (this->m_Opt->m_OptPara.method == FULLNEWTON) {
+        if (inplace) {
+          ierr = ThrowError("full Newton Scheme can not be inplace"); CHKERRQ(ierr);
+        }
         ierr = this->m_IncAdjointVariable->GetArrayReadWrite(kernel.pL, 0, nt); CHKERRQ(ierr);
         ierr = this->m_IncStateVariable->GetArrayRead(kernel.pM, 0, nt); CHKERRQ(ierr);
     } else {
       ierr = this->m_IncAdjointVariable->GetArrayReadWrite(kernel.pL); CHKERRQ(ierr);
-      ierr = this->m_IncStateVariable->GetArrayRead(kernel.pM); CHKERRQ(ierr);
+      if (!inplace) {
+        ierr = this->m_IncStateVariable->GetArrayRead(kernel.pM); CHKERRQ(ierr);
+      }
     }
     
     ierr = GetRawPointerRead(this->m_ObjWts, &kernel.pWts); CHKERRQ(ierr);
@@ -261,7 +268,7 @@ PetscErrorCode DistanceMeasureSL2::SetFinalConditionIAE() {
         // mask objective functional
         ierr = this->m_Mask->GetArrayRead(kernel.pW); CHKERRQ(ierr);
         
-        ierr = kernel.ComputeFinalConditionMaskIAE(); CHKERRQ(ierr);
+        ierr = kernel.ComputeFinalConditionMaskIAE(inplace); CHKERRQ(ierr);
 /*
 #pragma omp parallel
 {
@@ -274,7 +281,7 @@ PetscErrorCode DistanceMeasureSL2::SetFinalConditionIAE() {
 }  // omp*/
         ierr = this->m_Mask->RestoreArray(); CHKERRQ(ierr);
     } else {
-        ierr = kernel.ComputeFinalConditionIAE(); CHKERRQ(ierr);
+        ierr = kernel.ComputeFinalConditionIAE(inplace); CHKERRQ(ierr);
 /*
 #pragma omp parallel
 {
@@ -289,7 +296,9 @@ PetscErrorCode DistanceMeasureSL2::SetFinalConditionIAE() {
     
     ierr = RestoreRawPointerRead(this->m_ObjWts, &kernel.pWts); CHKERRQ(ierr);
     ierr = this->m_IncAdjointVariable->RestoreArray(); CHKERRQ(ierr);
-    ierr = this->m_IncStateVariable->RestoreArray(); CHKERRQ(ierr);
+    if (!inplace) {
+      ierr = this->m_IncStateVariable->RestoreArray(); CHKERRQ(ierr);
+    }
 
     this->m_Opt->Exit(__func__);
 

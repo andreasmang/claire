@@ -31,20 +31,45 @@ int main(int argc, char **argv) {
     ierr = PetscInitialize(0, reinterpret_cast<char***>(NULL),
                               reinterpret_cast<char*>(NULL),
                               reinterpret_cast<char*>(NULL)); CHKERRQ(ierr);
+                              
+#ifdef REG_HAS_CUDA
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 14) && (PETSC_VERSION_MINOR < 17)
+    PetscCUDAInitialize(PETSC_COMM_WORLD, PETSC_DECIDE);
+#elif (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    PetscDeviceInitialize(PETSC_DEVICE_CUDA);
+#endif
+#endif
+
     PetscFunctionBegin;
 
-    // allocate class for controlling everything
-    ierr = reg::AllocateOnce(opt, argc, argv); CHKERRQ(ierr);
+    // allocate class for controlling everything; stops after --help/--version/--print-config
+    // (exit code 0) or for invalid options (error message, exit code 2)
+    try {
+        ierr = reg::AllocateOnce(opt, argc, argv); CHKERRQ(ierr);
+    } catch (const reg::OptionExit& e) {
+        ierr = reg::Finalize(); CHKERRQ(ierr);
+        return e.Code();
+    } catch (const reg::OptionError& e) {
+        reg::PrintOptionError(e);
+        ierr = reg::Finalize(); CHKERRQ(ierr);
+        return reg::kExitUsage;
+    }
     ierr = opt->DoSetup(); CHKERRQ(ierr);
 
     ierr = reg::DbgMsg("start unit test"); CHKERRQ(ierr);
     ierr = opt->Run(); CHKERRQ(ierr);
 
+    // summary; the exit code is non-zero if any check failed
+    const int nchecks = reg::UnitTest::NumChecks();
+    const int nfailed = reg::UnitTest::NumFailures();
+    ierr = PetscPrintf(PETSC_COMM_WORLD, "unit test summary: %d checks, %d failed\n",
+                       nchecks, nfailed); CHKERRQ(ierr);
+
     if (opt != nullptr) {delete opt; opt = nullptr;}
 
     ierr = reg::Finalize(); CHKERRQ(ierr);
 
-    return 0;
+    return (nfailed > 0) ? 1 : 0;
 }
 
 

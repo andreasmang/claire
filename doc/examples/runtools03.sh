@@ -16,13 +16,13 @@ bindir=../../bin
 datdir=../data
 
 # execute claire with default settings
-$bindir/clairetools -ifile $datdir/brain01.nii.gz -convert 2nc
+$bindir/claire-tools convert --input $datdir/brain01.nii.gz --format netcdf
 
 #### commands explained
-# > $bindir/clairetools  --- name of the binary 
-# > -ifile <file>        --- name of input file (nii.gz data in our case) 
-# > -convert 2nc         --- operation to be performed (conversion to
-#                            a NETCDF format
+# > $bindir/claire-tools --- name of the binary 
+# > convert              --- command: convert the input image
+# > --input <file>       --- name of input file (nii.gz data in our case)
+# > --format netcdf      --- the format to convert to (NETCDF)
 
 
 

@@ -117,6 +117,7 @@ PetscErrorCode CLAIREDivReg::EvaluateObjective(ScalarType* J, Vec v) {
     
     // evaluate the regularization model
     ierr = this->IsVelocityZero(); CHKERRQ(ierr);
+    
     if (!this->m_VelocityIsZero) {
         // evaluate the regularization model for v
         ierr = AllocateOnce(this->m_WorkVecField1, this->m_Opt); CHKERRQ(ierr);
@@ -194,7 +195,7 @@ PetscErrorCode CLAIREDivReg::EvaluteRegularizationDIV(ScalarType* Rw) {
       ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
       diff = this->m_DifferentiationFD;
     }
-    
+        
     // compute \div(\vect{v})
     ierr = diff->Divergence(*this->m_WorkScaField1, this->m_VelocityField); CHKERRQ(ierr);
 
@@ -219,6 +220,13 @@ PetscErrorCode CLAIREDivReg::EvaluteRegularizationDIV(ScalarType* Rw) {
 /********************************************************************
  * @brief apply projection to map \tilde{v} onto the manifold
  * of divergence free velocity fields
+ * Applied to the body force of the gradient and of the Hessian matvec:
+ * K[b] = b - grad lap^{-1} M div b, M = betaw(1 - lap)/(betav + betaw(1 - lap)).
+ * The gradient betav A[v] + K[b] and the Hessian are therefore those of the
+ * objective premultiplied by Q = I - grad lap^{-1} M div (the identity for
+ * div-free fields): Q (betav A + betaw B) = betav A, with B the Hessian of
+ * the penalty on div(v). Q cancels in the Newton system Q H dv = -Q g, so the
+ * Newton step is that of the objective, but w'Hw is not its curvature.
  *******************************************************************/
 PetscErrorCode CLAIREDivReg::ApplyProjection() {
     PetscErrorCode ierr = 0;
@@ -242,7 +250,16 @@ PetscErrorCode CLAIREDivReg::ApplyProjection() {
         ierr = Assert(this->m_WorkVecField2 != NULL, "null pointer"); CHKERRQ(ierr);
     }
     
-    ierr = this->m_Differentiation->LerayOperator(this->m_WorkVecField2, this->m_WorkVecField2, beta[0], beta[2]); CHKERRQ(ierr);
+    if (this->m_Opt->m_Diff.diffPDE == FINITE && this->m_Opt->m_Diff.fastLeray) {
+      ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
+      
+      ierr = this->m_DifferentiationFD->Divergence(*this->m_WorkScaField1, this->m_WorkVecField2); CHKERRQ(ierr);
+      ierr = this->m_Differentiation->LerayLapOperator(this->m_WorkScaField1, this->m_WorkScaField1, beta[0], beta[2]); CHKERRQ(ierr);
+      ierr = this->m_DifferentiationFD->Gradient(this->m_WorkVecField1, *this->m_WorkScaField1); CHKERRQ(ierr);
+      ierr = this->m_WorkVecField2->AXPY(-1.0, this->m_WorkVecField1); CHKERRQ(ierr);
+    } else {
+      ierr = this->m_Differentiation->LerayOperator(this->m_WorkVecField2, this->m_WorkVecField2, beta[0], beta[2]); CHKERRQ(ierr);
+    }
         
     //ierr = this->m_WorkVecField2->AXPY(1.0, this->m_WorkVecField1); CHKERRQ(ierr);
 

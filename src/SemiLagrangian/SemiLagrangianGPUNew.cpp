@@ -171,6 +171,10 @@ PetscErrorCode SemiLagrangianGPUNew::ClearMemory() {
     }
 
     if (this->m_texture != 0) {
+      struct cudaResourceDesc resDesc;
+      memset( &resDesc, 0, sizeof(resDesc));
+      cudaGetTextureObjectResourceDesc( &resDesc, this->m_texture);
+      cudaFreeArray(resDesc.res.array.array);
       cudaDestroyTextureObject(this->m_texture);
     }
   
@@ -254,6 +258,9 @@ PetscErrorCode SemiLagrangianGPUNew::ComputeTrajectory(VecField* v, std::string 
       sprintf(str, "CFL %s nt=%i vmax=%e", flag.c_str(), static_cast<int>(max/tmp), max);
       DbgMsg2(str);
     }
+    
+    ZeitGeist_define(SL_TRAJ);
+    ZeitGeist_tick(SL_TRAJ);
 
     // compute trajectory by calling a CUDA kernel
     if (this->m_Opt->m_PDESolver.rkorder == 2) {
@@ -263,6 +270,8 @@ PetscErrorCode SemiLagrangianGPUNew::ComputeTrajectory(VecField* v, std::string 
     } else {
         ierr = ThrowError("rk order not implemented"); CHKERRQ(ierr);
     }
+    
+    ZeitGeist_tock(SL_TRAJ);
 
     this->m_Opt->Exit(__func__);
 
@@ -391,13 +400,17 @@ PetscErrorCode SemiLagrangianGPUNew::ComputeTrajectoryRK2(VecField* v, std::stri
       kernel.hx[2] = this->m_Opt->GetTimeStepSize()/(2.*PETSC_PI);
     }
     
+    std::string ipflag;
+    
     if (flag.compare("state") == 0) {
         X = this->m_Xstate;
+        ipflag = "trajstate";
     } else if (flag.compare("adjoint") == 0) {
         X = this->m_Xadjoint;
         kernel.hx[0] *= -1.;
         kernel.hx[1] *= -1.;
         kernel.hx[2] *= -1.;
+        ipflag = "trajadj";
     } else {
         ierr = ThrowError("flag wrong"); CHKERRQ(ierr);
     }
@@ -421,7 +434,7 @@ PetscErrorCode SemiLagrangianGPUNew::ComputeTrajectoryRK2(VecField* v, std::stri
     ierr = v->RestoreArrays(); CHKERRQ(ierr);
         
     // Interpolate on Euler coordinates
-    ierr = this->Interpolate(this->m_WorkVecField1, v, flag); CHKERRQ(ierr);
+    ierr = this->Interpolate(this->m_WorkVecField1, v, ipflag); CHKERRQ(ierr);
     
     // RK2 stage 2 
     ierr = v->GetArraysRead(kernel.pV); CHKERRQ(ierr);
@@ -517,10 +530,10 @@ PetscErrorCode SemiLagrangianGPUNew::Interpolate(ScalarType* xo, ScalarType* xi,
     ierr = this->m_Opt->StartTimer(IPSELFEXEC); CHKERRQ(ierr);
 
     if (this->m_Opt->rank_cnt > 1) {
-      ZeitGeist_define(SL_COMM);
-      ZeitGeist_tick(SL_COMM);
+      ZeitGeist_define(SL_GHOST_COMM);
+      ZeitGeist_tick(SL_GHOST_COMM);
       this->m_GhostPlan->share_ghost_x(xi, this->m_VecFieldGhost);
-      ZeitGeist_tock(SL_COMM);
+      ZeitGeist_tock(SL_GHOST_COMM);
       ScalarType *wout[1] = {xo};
       
       interp_plan = this->m_StatePlan;
@@ -621,8 +634,8 @@ PetscErrorCode SemiLagrangianGPUNew::Interpolate(ScalarType* wx1, ScalarType* wx
     //    nx[i] = static_cast<int>(this->m_Opt->m_Domain.nx[i]);
     //}
     
-    ZeitGeist_define(SL_INTERPOL);
-    ZeitGeist_tick(SL_INTERPOL);
+    ZeitGeist_define(SL_INTERPOL_VEC);
+    ZeitGeist_tick(SL_INTERPOL_VEC);
     ierr = this->m_Opt->StartTimer(IPSELFEXEC); CHKERRQ(ierr);
 
     interp_plan = this->m_StatePlan;
@@ -631,12 +644,19 @@ PetscErrorCode SemiLagrangianGPUNew::Interpolate(ScalarType* wx1, ScalarType* wx
     ScalarType* wout[3] = {wx1, wx2, wx3};
 
     if (this->m_Opt->rank_cnt > 1) {
-      ZeitGeist_define(SL_COMM);
+      ZeitGeist_define(SL_GHOST_COMM);
+      
+      std::string ipflag = flag;
+      if (flag.compare("trajstate") == 0) {
+        ipflag = "state";
+      } else if (flag.compare("trajadj") == 0) {
+        ipflag = "adjoint";
+      }
+      
       for (int i=0; i<3; i++) { 
-        ZeitGeist_tick(SL_COMM);
+        ZeitGeist_tick(SL_GHOST_COMM);
         this->m_GhostPlan->share_ghost_x(vin[i], &this->m_VecFieldGhost[0*this->nlghost]);
-        ZeitGeist_tock(SL_COMM);
-
+        ZeitGeist_tock(SL_GHOST_COMM);
         
         // do interpolation
         interp_plan->interpolate( this->m_VecFieldGhost, 
@@ -649,7 +669,7 @@ PetscErrorCode SemiLagrangianGPUNew::Interpolate(ScalarType* wx1, ScalarType* wx
                                   this->m_tmpInterpol2, 
                                   this->m_texture, 
                                   this->m_Opt->m_PDESolver.iporder, 
-                                  &(this->m_Opt->m_GPUtime), 0, flag);
+                                  &(this->m_Opt->m_GPUtime), 0, ipflag);
 
       }
 
@@ -670,15 +690,29 @@ PetscErrorCode SemiLagrangianGPUNew::Interpolate(ScalarType* wx1, ScalarType* wx
           gpuInterpVec3D(vx1, vx2, vx3, xq, wx1, wx2, wx3, this->m_tmpInterpol1, this->m_tmpInterpol2, this->m_Opt->m_Domain.nx, static_cast<long int>(nl), this->m_texture, this->m_Opt->m_PDESolver.iporder, &(this->m_Opt->m_GPUtime));
           ierr = this->m_Xadjoint->RestoreArrays(); CHKERRQ(ierr);
          
+      } else if (flag.compare("trajstate") == 0) {
+
+          ierr = this->m_Xstate->GetArraysRead(xq1, xq2, xq3);
+          const ScalarType* xq[3] = {xq1, xq2, xq3};
+          gpuInterpVec3D(vx1, vx2, vx3, xq, wx1, wx2, wx3, this->m_tmpInterpol1, this->m_tmpInterpol2, this->m_Opt->m_Domain.nx, static_cast<long int>(nl), this->m_texture, this->m_Opt->m_PDESolver.iporder, &(this->m_Opt->m_GPUtime));
+          ierr = this->m_Xstate->RestoreArrays(); CHKERRQ(ierr);
+
+      } else if (flag.compare("trajadj") == 0) {
+          
+          ierr = this->m_Xadjoint->GetArraysRead(xq1, xq2, xq3);
+          const ScalarType* xq[3] = {xq1, xq2, xq3};
+          gpuInterpVec3D(vx1, vx2, vx3, xq, wx1, wx2, wx3, this->m_tmpInterpol1, this->m_tmpInterpol2, this->m_Opt->m_Domain.nx, static_cast<long int>(nl), this->m_texture, this->m_Opt->m_PDESolver.iporder, &(this->m_Opt->m_GPUtime));
+          ierr = this->m_Xadjoint->RestoreArrays(); CHKERRQ(ierr);
+         
       } else {
           ierr = ThrowError("flag wrong"); CHKERRQ(ierr);
       }
     }
     
     ierr = this->m_Opt->StopTimer(IPSELFEXEC); CHKERRQ(ierr);
-    ZeitGeist_tock(SL_INTERPOL);
-    ZeitGeist_inc(SL_INTERPOL);
-    ZeitGeist_inc(SL_INTERPOL);
+    ZeitGeist_tock(SL_INTERPOL_VEC);
+    //ZeitGeist_inc(SL_INTERPOL);
+    //ZeitGeist_inc(SL_INTERPOL);
 
     this->m_Opt->IncreaseInterpTimers(timers);
     this->m_Opt->IncrementCounter(IPVEC);
@@ -733,14 +767,26 @@ PetscErrorCode SemiLagrangianGPUNew::GetQueryPoints(ScalarType* y1, ScalarType* 
     
 #if defined(REG_HAS_CUDA) && !defined(REG_HAS_MPICUDA) 
     ScalarType scale[3];
-    scale[0] = this->m_Opt->m_Domain.hx[0];
-    scale[1] = this->m_Opt->m_Domain.hx[1];
-    scale[2] = this->m_Opt->m_Domain.hx[2];
+    if (this->m_Opt->rank_cnt == 1) {
+      scale[0] = this->m_Opt->m_Domain.hx[0];
+      scale[1] = this->m_Opt->m_Domain.hx[1];
+      scale[2] = this->m_Opt->m_Domain.hx[2];
+    } else {
+      scale[0] = 2.0*M_PI;
+      scale[1] = 2.0*M_PI;
+      scale[2] = 2.0*M_PI;
+    }
     this->m_Xstate->Scale(scale);
     ierr = this->m_Xstate->GetComponents(y1, y2, y3); CHKERRQ(ierr);
-    scale[0] = 1./this->m_Opt->m_Domain.hx[0];
-    scale[1] = 1./this->m_Opt->m_Domain.hx[1];
-    scale[2] = 1./this->m_Opt->m_Domain.hx[2];
+    if (this->m_Opt->rank_cnt == 1) {
+      scale[0] = 1./this->m_Opt->m_Domain.hx[0];
+      scale[1] = 1./this->m_Opt->m_Domain.hx[1];
+      scale[2] = 1./this->m_Opt->m_Domain.hx[2];
+    } else {
+      scale[0] = 1./(2.0*M_PI);
+      scale[1] = 1./(2.0*M_PI);
+      scale[2] = 1./(2.0*M_PI);
+    }
     this->m_Xstate->Scale(scale);
 /*#pragma omp parallel for
     for (IntType i = 0; i < this->m_Opt->m_Domain.nl; ++i) {
@@ -772,14 +818,26 @@ PetscErrorCode SemiLagrangianGPUNew::GetQueryPoints(ScalarType* y) {
 
 #if defined(REG_HAS_CUDA) && !defined(REG_HAS_MPICUDA)
     ScalarType scale[3];
-    scale[0] = this->m_Opt->m_Domain.hx[0];
-    scale[1] = this->m_Opt->m_Domain.hx[1];
-    scale[2] = this->m_Opt->m_Domain.hx[2];
+    if (this->m_Opt->rank_cnt == 1) {
+      scale[0] = this->m_Opt->m_Domain.hx[0];
+      scale[1] = this->m_Opt->m_Domain.hx[1];
+      scale[2] = this->m_Opt->m_Domain.hx[2];
+    } else {
+      scale[0] = 2.0*M_PI;
+      scale[1] = 2.0*M_PI;
+      scale[2] = 2.0*M_PI;
+    }
     this->m_Xstate->Scale(scale);
     ierr = this->m_Xstate->GetComponents(y); CHKERRQ(ierr);
-    scale[0] = 1./this->m_Opt->m_Domain.hx[0];
-    scale[1] = 1./this->m_Opt->m_Domain.hx[1];
-    scale[2] = 1./this->m_Opt->m_Domain.hx[2];
+    if (this->m_Opt->rank_cnt == 1) {
+      scale[0] = 1./this->m_Opt->m_Domain.hx[0];
+      scale[1] = 1./this->m_Opt->m_Domain.hx[1];
+      scale[2] = 1./this->m_Opt->m_Domain.hx[2];
+    } else {
+      scale[0] = 1./(2.0*M_PI);
+      scale[1] = 1./(2.0*M_PI);
+      scale[2] = 1./(2.0*M_PI);
+    }
     this->m_Xstate->Scale(scale); 
 /*#pragma omp parallel for
     for (IntType i = 0; i < this->m_Opt->m_Domain.nl; ++i) {

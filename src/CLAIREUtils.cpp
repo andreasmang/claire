@@ -25,7 +25,7 @@
 //#include "cuda_helper.hpp"
 
 namespace reg {
-  
+
 const char * basename(const char* path) {
   const char *pos = path;
   const char *ptr = path;
@@ -48,7 +48,7 @@ PetscErrorCode Normalize(Vec x, IntType nc) {
     std::stringstream ss;
 
     PetscFunctionBegin;
-    
+
     if (nc == 1) {
         // get max and min values
         ierr = VecMin(x, NULL, &xmin); CHKERRQ(ierr);
@@ -131,17 +131,17 @@ PetscErrorCode VecFieldPointWiseNorm(Vec norm, Vec m_X1, Vec m_X2, Vec m_X3) {
     ScalarType *p_m = NULL;
     const ScalarType *p_X1 = NULL, *p_X2 = NULL, *p_X3 = NULL;
     IntType nl;
-    
+
     PetscFunctionBegin;
-    
+
     ierr = GetRawPointer(norm, &p_m); CHKERRQ(ierr);
     ierr = GetRawPointerRead(m_X1, &p_X1); CHKERRQ(ierr);
     ierr = GetRawPointerRead(m_X2, &p_X2); CHKERRQ(ierr);
     ierr = GetRawPointerRead(m_X3, &p_X3); CHKERRQ(ierr);
-    
+
     ierr = VecGetLocalSize(norm, &nl); CHKERRQ(ierr);
 #if defined(REG_HAS_CUDA) || defined(REG_HAS_MPICUDA)
-    ierr = reg::VecFieldPointWiseNormGPU(p_m, p_X1, p_X2, p_X3, nl); CHKERRQ(ierr);    
+    ierr = reg::VecFieldPointWiseNormGPU(p_m, p_X1, p_X2, p_X3, nl); CHKERRQ(ierr);
 #else
 #pragma omp parallel
 {
@@ -160,7 +160,7 @@ PetscErrorCode VecFieldPointWiseNorm(Vec norm, Vec m_X1, Vec m_X2, Vec m_X3) {
     PetscFunctionReturn(ierr);
 
 }
-  
+
 /********************************************************************
  * @brief view vector entries (transpose output)
  *******************************************************************/
@@ -386,7 +386,7 @@ PetscErrorCode Msg(std::string msg) {
 
     // display message
     ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-    
+
     PetscFunctionReturn(ierr);
 }*/
 PetscErrorCode DbgMsgCall(std::string msg, int line, const char *file, int level) {
@@ -395,8 +395,10 @@ PetscErrorCode DbgMsgCall(std::string msg, int line, const char *file, int level
     std::stringstream ss2;
 
     PetscFunctionBegin;
-    
+
     std::string color = "\x001b[90m"; // dark grey
+    bool sync = (level < 0);
+    if (sync) level = -level - 1;
     switch (level) {
     case 0:
       if (file)
@@ -431,10 +433,15 @@ PetscErrorCode DbgMsgCall(std::string msg, int line, const char *file, int level
     msg = color + "[ "  + ss.str() + "]\x1b[0m\n";
 
     // display message
-    ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-    
+    if (sync) {
+      ierr = PetscSynchronizedPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
+      ierr =  PetscSynchronizedFlush(PETSC_COMM_WORLD, PETSC_STDOUT); CHKERRQ(ierr);
+    } else {
+      ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
+    }
+
     //cudaPrintDeviceMemory();
-    
+
     PetscFunctionReturn(ierr);
 }
 
@@ -637,7 +644,7 @@ PetscErrorCode InitializeDataDistribution(int nthreads, int *c_grid, MPI_Comm& c
         rval = MPI_Comm_free(&c_comm);
         ierr = Assert(rval == MPI_SUCCESS, "mpi error"); CHKERRQ(ierr);
     }
-    
+
     // initialize accfft
     accfft_create_comm(PETSC_COMM_WORLD, c_grid, &c_comm);
     accfft_init(nthreads);
@@ -990,7 +997,7 @@ PetscErrorCode GetRawPointerRead(Vec v, const ScalarType** a) {
     PetscErrorCode ierr = 0;
 
     PetscFunctionBegin;
-    
+
     #if defined(REG_HAS_CUDA)
         ierr = VecCUDAGetArrayRead(v, a); CHKERRQ(ierr);
     #else
@@ -1005,7 +1012,7 @@ PetscErrorCode RestoreRawPointerRead(Vec v, const ScalarType** a) {
     PetscErrorCode ierr = 0;
 
     PetscFunctionBegin;
-    
+
     #if defined(REG_HAS_CUDA)
         ierr = VecCUDARestoreArrayRead(v, a); CHKERRQ(ierr);
     #else
@@ -1019,7 +1026,7 @@ PetscErrorCode GetRawPointerReadWrite(Vec v, ScalarType** a) {
     PetscErrorCode ierr = 0;
 
     PetscFunctionBegin;
-    
+
     ierr = GetRawPointer(v, a); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
@@ -1029,7 +1036,7 @@ PetscErrorCode RestoreRawPointerReadWrite(Vec v, ScalarType** a) {
     PetscErrorCode ierr = 0;
 
     PetscFunctionBegin;
-    
+
     ierr = RestoreRawPointer(v, a); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
@@ -1039,7 +1046,7 @@ PetscErrorCode GetRawPointerWrite(Vec v, ScalarType** a) {
     PetscErrorCode ierr = 0;
 
     PetscFunctionBegin;
-    
+
     #ifdef REG_HAS_CUDA
         ierr = VecCUDAGetArrayWrite(v, a); CHKERRQ(ierr);
     #else
@@ -1053,13 +1060,13 @@ PetscErrorCode RestoreRawPointerWrite(Vec v, ScalarType** a) {
     PetscErrorCode ierr = 0;
 
     PetscFunctionBegin;
-  
+
     #ifdef REG_HAS_CUDA
         ierr = VecCUDARestoreArrayWrite(v, a); CHKERRQ(ierr);
     #else
         ierr = VecRestoreArray(v, a); CHKERRQ(ierr);
     #endif
-    
+
     PetscFunctionReturn(ierr);
 }
 

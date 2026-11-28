@@ -14,21 +14,20 @@ bindir=../../bin
 # define directory for data (relative path)
 datdir=../data
 
-# execute clairetools (backslashes are added for line breaks)
-mpirun -np 20 $bindir/clairetools -v1 velocity-field-x1.nii.gz       \
-                                  -v2 velocity-field-x2.nii.gz       \
-                                  -v3 velocity-field-x3.nii.gz       \
-                                  -x ./ -detdefgrad
+# execute claire-tools (backslashes are added for line breaks)
+mpirun -np 20 $bindir/claire-tools deformation-fields --velocity-x1 velocity-field-x1.nii.gz \
+                                   --velocity-x2 velocity-field-x2.nii.gz \
+                                   --velocity-x3 velocity-field-x3.nii.gz \
+                                   -o ./ --save jacobian
 
 
 #### commands explained
 # > mpirun -np 20        --- execute with 20 MPI tasks 
-# > $bindir/clairetools  --- name of the binary 
-# > -v1 <file>           --- x1 component of velocity field (input)
-# > -v2 <file>           --- x2 component of velocity field (input)
-# > -v3 <file>           --- x3 component of velocity field (input)
-# > -x <folder>          --- output path (where to store det-deformation-grad.nii.gz) 
-# > -detdefgrad          --- flag to compute determinant of deformation gradient 
+# > $bindir/claire-tools --- name of the binary 
+# > deformation-fields   --- command: compute deformation fields (--save)
+# > --velocity-x1 <file> --- x1 component of velocity field (input; also -x2, -x3)
+# > -o <folder>          --- output folder (where to store det-deformation-grad.nii.gz) 
+# > --save jacobian      --- compute the determinant of the deformation gradient 
 
 
 

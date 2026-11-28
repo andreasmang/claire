@@ -23,6 +23,7 @@
 #include "RegOpt.hpp"
 #include "CLAIREUtils.hpp"
 #include "VecField.hpp"
+#include "ScaField.hpp"
 #include "interp3.hpp"
 
 
@@ -61,6 +62,7 @@ class Differentiation {
     virtual PetscErrorCode RegTriLapFunc(VecField*, VecField*, ScalarType, ScalarType=0.0) = 0;
     
     virtual PetscErrorCode LerayOperator(VecField*, VecField*, ScalarType, ScalarType) = 0;
+    virtual PetscErrorCode LerayLapOperator(ScaField*, ScaField*, ScalarType, ScalarType) = 0;
         
     const Type m_Type;
 

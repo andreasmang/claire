@@ -38,7 +38,10 @@ if args.n:
   nx_new, ny_new, nz_new = parse_xyz(args.n)
   print("scale to %ix%ix%i"%(nx_new,ny_new,nz_new))
   p_x, p_y, p_z = nifti.header['pixdim'][1:4]
-  nifti = nipr.resample_to_output(nifti,[p_x*nx/nx_new,p_y*ny/ny_new,p_z*nz/nz_new],order=3)
+  nx -= 1
+  ny -= 1
+  nz -= 1
+  nifti = nipr.resample_to_output(nifti,[p_x*nx/(nx_new-1),p_y*ny/(ny_new-1),p_z*nz/(nz_new-1)],order=1)
   nx = nx_new
   ny = ny_new
   nz = nz_new

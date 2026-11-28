@@ -1,0 +1,54 @@
+# The website https://andreasmang.github.io/claire/: builds it from doc/ and mkdocs.yml, and publishes it
+# for every push to gpu in andreasmang/claire (needs Settings > Pages > Source: GitHub Actions).
+# Other branches, forks and pull requests only build it; --strict fails on broken links.
+# Preview: pip install mkdocs-material && mkdocs serve
+name: docs
+
+on:
+  push:
+    paths: [doc/**, mkdocs.yml, .github/workflows/docs.yml]
+  pull_request:
+    paths: [doc/**, mkdocs.yml, .github/workflows/docs.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: install MkDocs and Material for MkDocs
+        run: pip install mkdocs-material==9.7.7
+
+      - name: build the website (warnings such as broken links are errors)
+        run: mkdocs build --strict
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.repository == 'andreasmang/claire' && github.ref == 'refs/heads/gpu' && github.event_name != 'pull_request'
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: github.repository == 'andreasmang/claire' && github.ref == 'refs/heads/gpu' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

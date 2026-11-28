@@ -970,6 +970,53 @@ __global__ void interp3D_kernel_linear(
     }
 }
 
+__global__ void interp3D_kernel_linear(
+        PetscScalar*  yi,
+        const PetscScalar* xq1, const PetscScalar* xq2, const PetscScalar* xq3,
+        PetscScalar* yo,
+        const float3 dim, int nq) {
+    // Get thread index 
+    const int tid = blockDim.x * blockIdx.x + threadIdx.x;
+    const PetscScalar *xq[3] = {xq1, xq2, xq3};
+    if (tid < nq) {
+      float3 coord_grid;
+      getCoordinatesBlock(&coord_grid.z, &coord_grid.y, &coord_grid.x, xq, tid);
+      float3 id0 = floor(coord_grid);
+      float3 id1 = floor(coord_grid + 1.f);
+      if (id1.x >= dim.x) id1.x -= dim.x;
+      if (id1.y >= dim.y) id1.y -= dim.y;
+      if (id1.z >= dim.z) id1.z -= dim.z;
+      float3 w0 = coord_grid - id0;
+      float3 w1 = 1. - w0;
+      float w000 = w0.x*w0.y*w0.z;
+      float w001 = w1.x*w0.y*w0.z;
+      float w010 = w0.x*w1.y*w0.z;
+      float w011 = w1.x*w1.y*w0.z;
+      float w100 = w0.x*w0.y*w1.z;
+      float w101 = w1.x*w0.y*w1.z;
+      float w110 = w0.x*w1.y*w1.z;
+      float w111 = w1.x*w1.y*w1.z;
+      const int id000 = id0.x + id0.y*dim.x + id0.z*dim.x*dim.y;
+      const int id001 = id1.x + id0.y*dim.x + id0.z*dim.x*dim.y;
+      const int id010 = id0.x + id1.y*dim.x + id0.z*dim.x*dim.y;
+      const int id011 = id1.x + id1.y*dim.x + id0.z*dim.x*dim.y;
+      const int id100 = id0.x + id0.y*dim.x + id1.z*dim.x*dim.y;
+      const int id101 = id1.x + id0.y*dim.x + id1.z*dim.x*dim.y;
+      const int id110 = id0.x + id1.y*dim.x + id1.z*dim.x*dim.y;
+      const int id111 = id1.x + id1.y*dim.x + id1.z*dim.x*dim.y;
+      PetscScalar res = 0.;
+      res  = w111*yi[id000];
+      res += w110*yi[id001];
+      res += w101*yi[id010];
+      res += w100*yi[id011];
+      res += w011*yi[id100];
+      res += w010*yi[id101];
+      res += w001*yi[id110];
+      res += w000*yi[id111];
+      yo[tid] = res;
+    }
+}
+
 
 /********************************************************************
  * @brief host function to do interpolation of a scalar field
@@ -999,6 +1046,7 @@ void gpuInterp3Dkernel(
 
     // SET cubic interpolation type here
     enum CUBIC_INTERP_TYPE interp_type = FAST_LAGRANGE;
+    //enum CUBIC_INTERP_TYPE interp_type = SLOW_LAGRANGE;
     if (nprocs == 1)
       interp_type = FAST_SPLINE;
 
@@ -1031,15 +1079,21 @@ void gpuInterp3Dkernel(
       // make input image a cudaPitchedPtr for fi
       yi_cudaPitchedPtr = make_cudaPitchedPtr(static_cast<void*>(yi), nx[2]*sizeof(float), nx[2], nx[1]);
     }
+    
     updateTextureFromVolume(yi_cudaPitchedPtr, yi_extent, yi_tex);
   
     int threads = 256;
     int blocks = (nq+255)/threads;
      
+     const float3 dim = make_float3(  static_cast<float>(nx[2]),
+                                         static_cast<float>(nx[1]), 
+                                         static_cast<float>(nx[0]));
+     
     // launch the interpolation kernel
     if (nprocs == 1 ) {
       switch (iporder) {
       case 1:
+        //interp3D_kernel_linear<<<blocks,threads, 0, *stream>>>(yi, xq[0], xq[1], xq[2], yo, dim, nq);
         interp3D_kernel_linear<<<blocks,threads, 0, *stream>>>(yi_tex, xq[0], xq[1], xq[2], yo, inv_nx, nq);
         break;
       case 3:

@@ -22,22 +22,31 @@
 
 #include "RegOpt.hpp"
 #include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
+#include <iostream>
+#include <sstream>
 #include "cuda_helper.hpp"
 
 #define _TO_STR(s) #s
 #define TO_STR(s) _TO_STR(s)
 
 // trim from start
+// (lambdas instead of std::ptr_fun/std::not1, which are deprecated and removed in C++17;
+// unsigned char avoids undefined behavior of std::isspace for negative char values)
 static inline std::string &ltrim(std::string &s) {
     s.erase(s.begin(), std::find_if(s.begin(), s.end(),
-            std::not1(std::ptr_fun<int, int>(std::isspace))));
+            [](unsigned char c) { return !std::isspace(c); }));
     return s;
 }
 
 // trim from end
 static inline std::string &rtrim(std::string &s) {
     s.erase(std::find_if(s.rbegin(), s.rend(),
-            std::not1(std::ptr_fun<int, int>(std::isspace))).base(), s.end());
+            [](unsigned char c) { return !std::isspace(c); }).base(), s.end());
     return s;
 }
 
@@ -99,6 +108,7 @@ void RegOpt::Copy(const RegOpt& opt) {
     this->m_SetupDone = false;
     //this->m_FFT.plan = NULL;
     this->m_StoreCheckPoints = opt.m_StoreCheckPoints;
+    this->m_SolverConverged = opt.m_SolverConverged;
 
     this->m_FFT.osize[0] = opt.m_FFT.osize[0];
     this->m_FFT.osize[1] = opt.m_FFT.osize[1];
@@ -107,9 +117,10 @@ void RegOpt::Copy(const RegOpt& opt) {
     this->m_FFT.ostart[0] = opt.m_FFT.ostart[0];
     this->m_FFT.ostart[1] = opt.m_FFT.ostart[1];
     this->m_FFT.ostart[2] = opt.m_FFT.ostart[2];
-    
+
     this->m_Diff.diffReg = opt.m_Diff.diffReg;
     this->m_Diff.diffPDE = opt.m_Diff.diffPDE;
+    this->m_Diff.fastLeray = opt.m_Diff.fastLeray;
 
     this->m_Domain.nl = opt.m_Domain.nl;
     this->m_Domain.ng = opt.m_Domain.ng;
@@ -129,7 +140,7 @@ void RegOpt::Copy(const RegOpt& opt) {
 
     this->m_Domain.timehorizon[0] = opt.m_Domain.timehorizon[0];
     this->m_Domain.timehorizon[1] = opt.m_Domain.timehorizon[1];
-    
+
     this->m_Domain.mpicomm = MPI_COMM_NULL;
     this->m_Domain.rowcomm = MPI_COMM_NULL;
     this->m_Domain.colcomm = MPI_COMM_NULL;
@@ -150,6 +161,7 @@ void RegOpt::Copy(const RegOpt& opt) {
     this->m_PDESolver.cflnumber = opt.m_PDESolver.cflnumber;
     this->m_PDESolver.monitorcflnumber = opt.m_PDESolver.monitorcflnumber;
     this->m_PDESolver.adapttimestep = opt.m_PDESolver.adapttimestep;
+    this->m_PDESolver.fastpde = opt.m_PDESolver.fastpde;
     this->m_PDESolver.pdetype = opt.m_PDESolver.pdetype;
 
     this->m_RegModel = opt.m_RegModel;
@@ -174,6 +186,9 @@ void RegOpt::Copy(const RegOpt& opt) {
     this->m_KrylovMethod.matvectype = opt.m_KrylovMethod.matvectype;
     this->m_KrylovMethod.checkhesssymmetry = opt.m_KrylovMethod.checkhesssymmetry;
     this->m_KrylovMethod.hessshift = opt.m_KrylovMethod.hessshift;
+    this->m_KrylovMethod.maxiter = opt.m_KrylovMethod.maxiter;
+    this->m_KrylovMethod.premaxiter = opt.m_KrylovMethod.premaxiter;
+    this->m_KrylovMethod.h0init = opt.m_KrylovMethod.h0init;
 
     this->m_OptPara.maxiter = opt.m_OptPara.maxiter;
     this->m_OptPara.miniter = opt.m_OptPara.miniter;
@@ -195,7 +210,7 @@ void RegOpt::Copy(const RegOpt& opt) {
 
     this->m_SolveType = opt.m_SolveType;
 
-    // flags    
+    // flags
     this->m_ReadWriteFlags.readfiles = opt.m_ReadWriteFlags.readfiles;
     this->m_ReadWriteFlags.readvelocity = opt.m_ReadWriteFlags.readvelocity;
 
@@ -209,6 +224,7 @@ void RegOpt::Copy(const RegOpt& opt) {
     this->m_ReadWriteFlags.detdefgrad = opt.m_ReadWriteFlags.detdefgrad;
     this->m_ReadWriteFlags.deffield = opt.m_ReadWriteFlags.deffield;
     this->m_ReadWriteFlags.invdeffield = opt.m_ReadWriteFlags.invdeffield;
+    this->m_ReadWriteFlags.divdeffield = opt.m_ReadWriteFlags.divdeffield;
     this->m_ReadWriteFlags.residual = opt.m_ReadWriteFlags.residual;
     this->m_ReadWriteFlags.invresidual = opt.m_ReadWriteFlags.invresidual;
     this->m_ReadWriteFlags.velnorm = opt.m_ReadWriteFlags.velnorm;
@@ -235,8 +251,9 @@ void RegOpt::Copy(const RegOpt& opt) {
     this->m_RegFlags.invdefgrad = opt.m_RegFlags.invdefgrad;
     this->m_RegFlags.checkdefmapsolve = opt.m_RegFlags.checkdefmapsolve;
     this->m_RegFlags.registerprobmaps = opt.m_RegFlags.registerprobmaps;
-    
+
     // memory options
+    this->m_Mem.reducedmemory = opt.m_Mem.reducedmemory;
     this->m_Mem.savestategrad = opt.m_Mem.savestategrad;
     this->m_Mem.savestategradx = opt.m_Mem.savestategradx;
 
@@ -244,7 +261,9 @@ void RegOpt::Copy(const RegOpt& opt) {
     this->m_ParaCont.strategy = opt.m_ParaCont.strategy;
     this->m_ParaCont.enabled = opt.m_ParaCont.enabled;
     this->m_ParaCont.targetbeta = opt.m_ParaCont.targetbeta;
+    this->m_ParaCont.targetbetaw = opt.m_ParaCont.targetbetaw;
     this->m_ParaCont.beta0 = opt.m_ParaCont.beta0;
+    this->m_ParaCont.betaw0 = opt.m_ParaCont.betaw0;
 
     // grid continuation
     this->m_GridCont.nxmin = opt.m_GridCont.nxmin;
@@ -262,6 +281,7 @@ void RegOpt::Copy(const RegOpt& opt) {
 
     // monitor for registration
     this->m_Monitor.detdgradenabled = opt.m_Monitor.detdgradenabled;
+    this->m_Monitor.detdgradcomputed = opt.m_Monitor.detdgradcomputed;
     this->m_Monitor.detdgradmin = opt.m_Monitor.detdgradmin;
     this->m_Monitor.detdgradmax = opt.m_Monitor.detdgradmax;
     this->m_Monitor.detdgradmean = opt.m_Monitor.detdgradmean;
@@ -292,753 +312,13 @@ void RegOpt::Copy(const RegOpt& opt) {
 
     this->m_Verbosity = opt.m_Verbosity;
     this->m_Indent = opt.m_Indent;
-    
+
     this->m_GPUtime = 0;
 }
 
 
 
 
-/********************************************************************
- * @brief parse user arguments
- *******************************************************************/
-PetscErrorCode RegOpt::ParseArguments(const std::vector<std::string>& args) {
-  PetscErrorCode ierr = 0;
-  PetscFunctionBegin;
-  
-  ierr = this->SetParameter(args); CHKERRQ(ierr);
-  
-  ierr = this->CheckArguments(); CHKERRQ(ierr);
-  
-  this->m_Timer[FFTSETUP][LOG] = 0.0;
-  
-  // set number of threads
-  ierr = InitializeDataDistribution(this->m_NumThreads, this->m_CartGridDims,
-                                    this->m_Domain.mpicomm, (this->m_Domain.mpicomm != MPI_COMM_NULL)); CHKERRQ(ierr);
-  PetscFunctionReturn(ierr);
-}
-
-PetscErrorCode RegOpt::ParseArguments(int argc, char** av) {
-    PetscErrorCode ierr = 0;
-    
-    if (argc == 1) {
-        ierr = this->Usage(true); CHKERRQ(ierr);
-    }
-    
-    std::vector<std::string> args(argc-1);
-    
-    for (int i=1;i<argc;++i) args[i-1] = std::string(av[i]);
-    
-    ierr = this->SetParameter(args); CHKERRQ(ierr);
-    
-    ierr = this->CheckArguments(); CHKERRQ(ierr);
-    
-    this->m_Timer[FFTSETUP][LOG] = 0.0;
-  
-    // set number of threads
-    ierr = InitializeDataDistribution(this->m_NumThreads, this->m_CartGridDims,
-                                    this->m_Domain.mpicomm, (this->m_Domain.mpicomm != MPI_COMM_NULL)); CHKERRQ(ierr);
-    PetscFunctionReturn(ierr);
-}
-
-PetscErrorCode RegOpt::SetParameter(const std::vector<std::string>& args) {
-    PetscErrorCode ierr = 0;
-    std::string msg;
-    std::vector<int> values;
-    std::vector<char*> config_args;
-    int argc = args.size()+1;
-    std::vector<const char*> av_list(argc);
-    int flag;
-    PetscFunctionBegin;
-    
-    for (int i=1;i<argc;++i) av_list[i] = args[i-1].c_str();
-
-    std::vector<const char*>::iterator argv = av_list.begin();
-  
-    while (argc > 1) {
-        if (   (strcmp(argv[1], "-h")    == 0)
-            || (strcmp(argv[1], "-help") == 0)
-            || (strcmp(argv[1], "-HELP") == 0) ) {
-            ierr = this->Usage(true); CHKERRQ(ierr);
-        } else if (strcmp(argv[1], "-advanced") == 0) {
-            ierr = this->Usage(true); CHKERRQ(ierr);
-        } else if (strcmp(argv[1], "-config") == 0) {
-          size_t pos = argv - av_list.begin();
-          std::ifstream handle(argv[2]);
-          std::string line;
-          while (std::getline(handle, line)) {
-            std::istringstream lines(line);
-            std::string token;
-            while(std::getline(lines, token, ' ')) {
-              trim(token);
-              if (token.size() > 0) {
-                config_args.push_back(nullptr);
-                config_args.back() = new char[token.size()+1];
-                strcpy(config_args.back(), token.c_str());
-                av_list.push_back(config_args.back());
-                argc++;
-              }
-            }
-          }
-          handle.close();
-          argv = av_list.begin() + pos;
-          argc-=1; argv+=1;
-        } else if (strcmp(argv[1], "-nx") == 0) {
-            argc--; argv++;
-            std::string nxinput(argv[1]);
-
-            // strip the "x" in the string to get the numbers
-            values = String2Vec(static_cast<const std::string>(nxinput));
-
-            if (values.size() == 1) {
-                for (int i = 0; i < 3; ++i) {
-                    this->m_Domain.nx[i] = static_cast<IntType>(values[0]);
-                }
-            } else if (values.size() == 3) {
-                for (int i = 0; i < 3; ++i) {
-                    this->m_Domain.nx[i] = static_cast<IntType>(values[i]);
-                }
-            } else {
-                msg = "\n\x1b[31m error in grid size argument: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-            values.clear();
-        } else if (strcmp(argv[1], "-nt") == 0) {
-            argc--; argv++;
-            this->m_Domain.nt = static_cast<IntType>(atoi(argv[1]));
-        } else if (strcmp(argv[1], "-nc") == 0) {
-            argc--; argv++;
-            this->m_Domain.nc = static_cast<IntType>(atoi(argv[1]));
-        } else if (strcmp(argv[1], "-sigma") == 0) {
-            argc--; argv++;
-            std::string sigmainput(argv[1]);
-
-            // strip the "x" in the string to get the numbers
-            values = String2Vec(static_cast<const std::string>(sigmainput));
-
-            if (values.size() == 1) {
-                for (int i = 0; i < 3; ++i) {
-                    this->m_Sigma[i] = static_cast<ScalarType>(values[0]);
-                }
-            } else if (values.size() == 3) {
-                for (int i = 0; i < 3; ++i) {
-                    this->m_Sigma[i] = static_cast<IntType>(values[i]);
-                }
-            } else {
-                msg = "\n\x1b[31m error in smoothing kernel size: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-            values.clear();
-        } else if (strcmp(argv[1], "-savestategrad") == 0) {
-            this->m_Mem.savestategrad = true;
-        } else if (strcmp(argv[1], "-savestategradx") == 0) {
-            this->m_Mem.savestategradx = true;
-        }else if (strcmp(argv[1], "-disablesmoothing") == 0) {
-            this->m_RegFlags.applysmoothing = false;
-        } else if (strcmp(argv[1], "-disablerescaling") == 0) {
-            this->m_RegFlags.applyrescaling = false;
-        } else if (strcmp(argv[1], "-probmaps") == 0) {
-            this->m_RegFlags.registerprobmaps = true;
-        } else if (strcmp(argv[1], "-nthreads") == 0) {
-            argc--; argv++;
-            this->m_NumThreads = atoi(argv[1]);
-        } else if (strcmp(argv[1], "-np") == 0) {
-            argc--; argv++;
-            const std::string npinput(argv[1]);
-
-            // strip the "x" in the string to get the numbers
-            values = String2Vec(npinput);
-
-            if (values.size() == 1) {
-                for (int i = 0; i < 2; ++i) {
-                    this->m_CartGridDims[i] = static_cast<int>(values[0]);
-                }
-            } else if (values.size() == 2) {
-                for (int i = 0; i < 2; ++i) {
-                    this->m_CartGridDims[i] = static_cast<int>(values[i]);
-                }
-            } else {
-                msg = "\n\x1b[31m error in number of procs: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-            values.clear();
-        } else if (strcmp(argv[1], "-mr") == 0) {
-            argc--; argv++;
-            this->m_FileNames.mr.push_back(argv[1]);
-            this->m_Domain.nc = 1;
-        } else if (strcmp(argv[1], "-mt") == 0) {
-            argc--; argv++;
-            this->m_FileNames.mt.push_back(argv[1]);
-            this->m_Domain.nc = 1;
-        } else if (strcmp(argv[1], "-mrc") == 0) {
-            argc--; argv++;
-            this->m_Domain.nc = static_cast<IntType>(atoi(argv[1]));
-            if (this->m_Domain.nc < 1) {
-                msg = "\n\x1b[31m number of components has to be larger than 1: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-            for (IntType i = 0; i < this->m_Domain.nc; ++i) {
-                argc--; argv++;
-                this->m_FileNames.mr.push_back(argv[1]);
-            }
-        } else if (strcmp(argv[1], "-mtc") == 0) {
-            argc--; argv++;
-            this->m_Domain.nc = static_cast<IntType>(atoi(argv[1]));
-            if (this->m_Domain.nc < 1) {
-                msg = "\n\x1b[31m number of components has to be larger than 1: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-            for (IntType i = 0; i < this->m_Domain.nc; ++i) {
-                argc--; argv++;
-                this->m_FileNames.mt.push_back(argv[1]);
-            }
-        } else if (strcmp(argv[1], "-mrf") == 0) {
-            argc--; argv++;
-            std::string fname;
-            std::ifstream listfile(argv[1]);
-            if (listfile) {
-              while(std::getline(listfile, fname)) {
-                if (!fname.empty()) {
-                  this->m_FileNames.mr.push_back(fname);
-                }
-              }
-              listfile.close();
-              this->m_Domain.nc = this->m_FileNames.mr.size();
-              if (this->m_Domain.nc < 1) {
-                  msg = "\n\x1b[31m number of components has to be larger than 1: %s\x1b[0m\n";
-                  ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                  ierr = this->Usage(true); CHKERRQ(ierr);
-              }
-            } else {
-              msg = "\n\x1b[31m error loading file: %s\x1b[0m\n";
-              ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-              ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-mtf") == 0) {
-            argc--; argv++;
-            std::string fname;
-            std::ifstream listfile(argv[1]);
-            if (listfile) {
-              while(std::getline(listfile, fname)) {
-                if (!fname.empty()) {
-                  this->m_FileNames.mt.push_back(fname);
-                }
-              }
-              listfile.close();
-              this->m_Domain.nc = this->m_FileNames.mt.size();
-              if (this->m_Domain.nc < 1) {
-                  msg = "\n\x1b[31m number of components has to be larger than 1: %s\x1b[0m\n";
-                  ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                  ierr = this->Usage(true); CHKERRQ(ierr);
-              }
-            } else {
-              msg = "\n\x1b[31m error loading file: %s\x1b[0m\n";
-              ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-              ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-mask") == 0) {
-            argc--; argv++;
-            this->m_FileNames.mask = argv[1];
-        } else if (strcmp(argv[1], "-objwts") == 0) {
-            argc--; argv++;
-            const std::string objwts = argv[1];
-            const std::string sep = ",";
-            // strip the "," in the string to get the numbers
-            this->m_ObjWts = String2VecScalarType(objwts, sep);
-        } else if (strcmp(argv[1], "-v1") == 0) {
-            argc--; argv++;
-            this->m_FileNames.iv1 = argv[1];
-        } else if (strcmp(argv[1], "-v2") == 0) {
-            argc--; argv++;
-            this->m_FileNames.iv2 = argv[1];
-        } else if (strcmp(argv[1], "-v3") == 0) {
-            argc--; argv++;
-            this->m_FileNames.iv3 = argv[1];
-        } else if (strcmp(argv[1], "-x") == 0) {
-            argc--; argv++;
-            this->m_FileNames.xfolder = argv[1];
-        } else if (strcmp(argv[1], "-i") == 0) {
-            argc--; argv++;
-            this->m_FileNames.ifolder = argv[1];
-        } else if (strcmp(argv[1], "-format") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "netcdf") == 0) {
-                this->m_FileNames.extension = ".nc";
-            } else if (strcmp(argv[1], "nifti") == 0) {
-                this->m_FileNames.extension = ".nii.gz";
-            } else if (strcmp(argv[1], "hdf5") == 0) {
-                this->m_FileNames.extension = ".hdf5";
-            } else if (strcmp(argv[1], "binary") == 0) {
-                this->m_FileNames.extension = ".bin";
-            } else {
-                msg = "\n\x1b[31m output format not supported: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-velocity") == 0) {
-            this->m_ReadWriteFlags.velocity = true;
-        } else if (strcmp(argv[1], "-deftemplate") == 0) {
-            this->m_ReadWriteFlags.deftemplate = true;
-        } else if (strcmp(argv[1], "-template") == 0) {
-            this->m_ReadWriteFlags.templateim = true;
-        } else if (strcmp(argv[1], "-reference") == 0) {
-            this->m_ReadWriteFlags.referenceim = true;
-        } else if (strcmp(argv[1], "-residual") == 0) {
-            this->m_ReadWriteFlags.residual = true;
-        } else if (strcmp(argv[1], "-invresidual") == 0) {
-            this->m_ReadWriteFlags.invresidual = true;
-        } else if (strcmp(argv[1], "-velnorm") == 0) {
-            this->m_ReadWriteFlags.velnorm = true;
-        } else if (strcmp(argv[1], "-defgrad") == 0) {
-            this->m_ReadWriteFlags.defgrad = true;
-        } else if (strcmp(argv[1], "-detdefgrad") == 0) {
-            this->m_ReadWriteFlags.detdefgrad = true;
-        } else if (strcmp(argv[1], "-deffield") == 0) {
-            this->m_ReadWriteFlags.deffield = true;
-        } else if (strcmp(argv[1], "-invdeffield") == 0) {
-            this->m_ReadWriteFlags.invdeffield = true;
-            this->m_ReadWriteFlags.deffield = true;
-        } else if (strcmp(argv[1], "-defmap") == 0) {
-            this->m_ReadWriteFlags.defmap = true;
-        } else if (strcmp(argv[1], "-iterates") == 0) {
-            this->m_ReadWriteFlags.iterates = true;
-        } else if (strcmp(argv[1], "-timeseries") == 0) {
-            this->m_ReadWriteFlags.timeseries = true;
-        } else if (strcmp(argv[1], "-checkpoints") == 0) {
-            this->m_StoreCheckPoints = true;
-        } else if (strcmp(argv[1], "-logjacobian") == 0) {
-            this->m_Log.enabled[LOGJAC] = true;
-        } else if (strcmp(argv[1], "-logkrylovres") == 0) {
-            this->m_Log.enabled[LOGKSPRES] = true;
-        } else if (strcmp(argv[1], "-logworkload") == 0) {
-            this->m_Log.enabled[LOGLOAD] = true;
-        } else if (strcmp(argv[1], "-logconvergence") == 0) {
-            this->m_Log.enabled[LOGCONV] = true;
-        } else if (strcmp(argv[1], "-logdistance") == 0) {
-            this->m_Log.enabled[LOGDIST] = true;
-        } else if (strcmp(argv[1], "-loggradient") == 0) {
-            this->m_Log.enabled[LOGGRAD] = true;
-        } else if (strcmp(argv[1], "-detdefgradfromdeffield") == 0) {
-            this->m_RegFlags.detdefgradfromdeffield = true;
-        } else if (strcmp(argv[1], "-preset") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "fast-aggressive") == 0) {
-                this->m_SolveType = FAST_AGG;
-            } else if (strcmp(argv[1], "fast-smooth") == 0) {
-                this->m_SolveType = FAST_SMOOTH;
-            } else if (strcmp(argv[1], "accurate-aggressive") == 0) {
-                this->m_SolveType = ACC_AGG;
-            } else if (strcmp(argv[1], "accurate-smooth") == 0) {
-                this->m_SolveType = ACC_SMOOTH;
-            } else {
-                msg = "\n\x1b[31m high level solver flag not available: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-fastsolve") == 0) {
-            this->m_OptPara.fastsolve = true;
-//        } else if (strcmp(argv[1], "-ic") == 0) {
-//            this->m_RegModel = STOKES;
-//        } else if (strcmp(argv[1], "-ric") == 0) {
-//            this->m_RegModel = RELAXEDSTOKES;
-        } else if (strcmp(argv[1], "-optmeth") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "fn") == 0) {
-                this->m_OptPara.method = FULLNEWTON;
-            } else if (strcmp(argv[1], "gn") == 0) {
-                this->m_OptPara.method = GAUSSNEWTON;
-            } else {
-                msg = "\n\x1b[31m optimization method not defined: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-maxit") == 0) {
-            argc--; argv++;
-            const std::string iterations = argv[1];
-
-            // strip the "x" in the string to get the numbers
-            values = String2Vec(iterations);
-            if (values.size() == 1) {
-                this->m_OptPara.maxiter = values[0];
-            } else {
-                for (unsigned int i = 0; i < values.size(); ++i) {
-                    this->m_GridCont.maxit.push_back(values[i]);
-                }
-                this->m_OptPara.maxiter = values[0];
-            }
-            values.clear();
-        } else if (strcmp(argv[1], "-gabs") == 0) {
-            argc--; argv++;
-            this->m_OptPara.tol[0] = atof(argv[1]);
-        } else if (strcmp(argv[1], "-opttol") == 0) {
-            argc--; argv++;
-            this->m_OptPara.tol[2] = atof(argv[1]);
-        } else if (strcmp(argv[1], "-ffttol") == 0) {
-            argc--; argv++;
-            this->m_FFT.threshold = atof(argv[1]);
-        } else if (strcmp(argv[1], "-stopcond") == 0) {
-            argc--; argv++;
-            flag = atof(argv[1]);
-            if (flag == 0) {
-                this->m_OptPara.stopcond = GRAD;
-            } else if (flag == 1) {
-                this->m_OptPara.stopcond = GRADOBJ;
-            } else {
-                msg = "\n\x1b[31m stopping conditions not defined: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-nonzeroinitialguess") == 0) {
-            this->m_OptPara.usezeroinitialguess = false;
-        } else if (strcmp(argv[1], "-derivativecheck") == 0) {
-            this->m_OptPara.derivativecheckenabled = true;
-        } else if (strcmp(argv[1], "-globalization") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "none") == 0) {
-                this->m_OptPara.glmethod = NOGM;
-            } else if (strcmp(argv[1], "armijo") == 0) {
-                this->m_OptPara.glmethod = ARMIJOLS;
-            } else if (strcmp(argv[1], "owarmijo") == 0) {
-                this->m_OptPara.glmethod = OWARMIJOLS;
-            } else if (strcmp(argv[1], "morethuente") == 0) {
-                this->m_OptPara.glmethod = MTLS;
-            } else if (strcmp(argv[1], "gpcg") == 0) {
-                this->m_OptPara.glmethod = GPCGLS;
-            } else if (strcmp(argv[1], "ipm") == 0) {
-                this->m_OptPara.glmethod = IPMLS;
-            } else {
-                msg = "\n\x1b[31m globalization method not defined: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-jbound") == 0) {
-            argc--; argv++;
-            this->m_Monitor.detdgradbound = atof(argv[1]);
-        } else if (strcmp(argv[1], "-krylovmethod") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "pcg") == 0) {
-                this->m_KrylovMethod.solver = PCG;
-                this->m_KrylovMethod.name = "PCG";
-            } else if (strcmp(argv[1], "fpcg") == 0) {
-                this->m_KrylovMethod.solver = FCG;
-                this->m_KrylovMethod.name = "FCG";
-            } else if (strcmp(argv[1], "fgmres") == 0) {
-                this->m_KrylovMethod.solver = FGMRES;
-                this->m_KrylovMethod.name = "FGMRES";
-            } else if (strcmp(argv[1], "gmres") == 0) {
-                this->m_KrylovMethod.solver = GMRES;
-                this->m_KrylovMethod.name = "GMRES";
-            } else {
-                msg = "\n\x1b[31m optimization method not defined: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-diffreg") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "spectral") == 0) {
-                this->m_Diff.diffReg = SPECTRAL;
-            } else if (strcmp(argv[1], "finite") == 0) {
-                this->m_Diff.diffReg = FINITE;
-            } else if (strcmp(argv[1], "mixed") == 0) {
-                this->m_Diff.diffReg = MIXED;
-            } else {
-                msg = "\n\x1b[31m differentiation method not defined: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-diffpde") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "spectral") == 0) {
-                this->m_Diff.diffPDE = SPECTRAL;
-            } else if (strcmp(argv[1], "finite") == 0) {
-                this->m_Diff.diffPDE = FINITE;
-            } else {
-                msg = "\n\x1b[31m differentiation method not defined: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-krylovmaxit") == 0) {
-            argc--; argv++;
-            this->m_KrylovMethod.maxiter = atoi(argv[1]);
-        } else if (strcmp(argv[1], "-krylovtol") == 0) {
-            argc--; argv++;
-            this->m_KrylovMethod.tol[0] = atof(argv[1]);
-        } else if (strcmp(argv[1], "-krylovfseq") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "none") == 0) {
-                this->m_KrylovMethod.fseqtype = NOFS;
-            } else if (strcmp(argv[1], "quadratic") == 0) {
-                this->m_KrylovMethod.fseqtype = QDFS;
-            } else if (strcmp(argv[1], "suplinear") == 0) {
-                this->m_KrylovMethod.fseqtype = SLFS;
-            } else {
-                msg = "\n\x1b[31m forcing sequence not defined: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-precond") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "none") == 0) {
-                this->m_KrylovMethod.pctype = NOPC;
-                this->m_KrylovMethod.matvectype = DEFAULTMATVEC;
-            } else if (strcmp(argv[1], "invreg") == 0) {
-                this->m_KrylovMethod.pctype = INVREG;
-                this->m_KrylovMethod.matvectype = DEFAULTMATVEC;
-//                this->m_KrylovMethod.pctype = NOPC;
-//                this->m_KrylovMethod.matvectype = PRECONDMATVECSYM;
-            } else if (strcmp(argv[1], "h0invreg") == 0) {
-                this->m_KrylovMethod.pctype = INVREG;
-                this->m_KrylovMethod.matvectype = H0MATVEC;
-            } else if (strcmp(argv[1], "2level") == 0) {
-                this->m_KrylovMethod.pctype = TWOLEVEL;
-                //this->m_KrylovMethod.matvectype = DEFAULTMATVEC;
-                this->m_KrylovMethod.matvectype = PRECONDMATVECSYM;
-                this->m_GridCont.nxmin = 64;
-//                 this->m_KrylovMethod.matvectype = PRECONDMATVEC;
-            } else if (strcmp(argv[1], "h0") == 0) {
-                this->m_KrylovMethod.pctype = H0;
-                this->m_KrylovMethod.matvectype = DEFAULTMATVEC;
-            } else if (strcmp(argv[1], "h0mg") == 0) {
-                this->m_KrylovMethod.pctype = H0MG;
-                this->m_KrylovMethod.matvectype = DEFAULTMATVEC;
-            } else if (strcmp(argv[1], "syminv") == 0) {
-                this->m_KrylovMethod.pctype = NOPC;
-                this->m_KrylovMethod.matvectype = PRECONDMATVECSYM;
-            } else if (strcmp(argv[1], "symh0mg") == 0) {
-                this->m_KrylovMethod.pctype = NOPC;
-                this->m_KrylovMethod.matvectype = H0MATVEC;
-            } else if (strcmp(argv[1], "nopc") == 0) {
-                this->m_KrylovMethod.pctype = NOPC;
-                this->m_KrylovMethod.matvectype = DEFAULTMATVEC;
-            } else {
-                msg = "\n\x1b[31m preconditioner not defined: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-pctolint") == 0) {
-            argc--; argv++;
-            this->m_KrylovMethod.pctolint[0] = atof(argv[1]);
-        } else if (strcmp(argv[1], "-pctolintpre") == 0) {
-            argc--; argv++;
-            this->m_KrylovMethod.pctolint[1] = atof(argv[1]);
-        } else if (strcmp(argv[1], "-pctolintpost") == 0) {
-            argc--; argv++;
-            this->m_KrylovMethod.pctolint[2] = atof(argv[1]);
-        } else if (strcmp(argv[1], "-gridscale") == 0) {
-            argc--; argv++;
-            this->m_KrylovMethod.pcgridscale = atof(argv[1]);
-        } else if (strcmp(argv[1], "-pcsolver") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "pcg") == 0) {
-                this->m_KrylovMethod.pcsolver = PCG;
-            } else if (strcmp(argv[1], "fpcg") == 0) {
-                this->m_KrylovMethod.pcsolver = FCG;
-            } else if (strcmp(argv[1], "gmres") == 0) {
-                this->m_KrylovMethod.pcsolver = GMRES;
-            } else if (strcmp(argv[1], "fgmres") == 0) {
-                this->m_KrylovMethod.pcsolver = FGMRES;
-            } else if (strcmp(argv[1], "cheb") == 0) {
-                this->m_KrylovMethod.pcsolver = CHEB;
-            } else {
-                msg = "\n\x1b[31m optimization method not defined: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-reesteigvals") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "krylov") == 0) {
-                this->m_KrylovMethod.reesteigvals = 1;
-            } else if (strcmp(argv[1], "newton") == 0) {
-                this->m_KrylovMethod.reesteigvals = 2;
-            } else {
-                msg = "\n\x1b[31m flag not defined: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-monitorpcsolver") == 0) {
-            this->m_KrylovMethod.monitorpcsolver = true;
-        } else if (strcmp(argv[1], "-pctolscale") == 0) {
-            argc--; argv++;
-            this->m_KrylovMethod.pctolscale = atof(argv[1]);
-        } else if (strcmp(argv[1], "-pcsolvermaxit") == 0) {
-            argc--; argv++;
-            this->m_KrylovMethod.pcmaxit = atoi(argv[1]);
-        } else if (strcmp(argv[1], "-checksymmetry") == 0) {
-            this->m_KrylovMethod.checkhesssymmetry = true;
-        } else if (strcmp(argv[1], "-pdesolver") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "rk2") == 0) {
-                this->m_PDESolver.type = RK2;
-            } else if (strcmp(argv[1], "sl") == 0) {
-                this->m_PDESolver.type = SL;
-            } else {
-                msg = "\n\x1b[31m pde solver not implemented: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-cflnumber") == 0) {
-            argc--; argv++;
-            this->m_PDESolver.cflnumber = atof(argv[1]);
-        } else if (strcmp(argv[1], "-monitorcflnumber") == 0) {
-            this->m_PDESolver.monitorcflnumber = true;
-        } else if (strcmp(argv[1], "-adapttimestep") == 0) {
-            this->m_PDESolver.adapttimestep = true;
-        } else if (strcmp(argv[1], "-iporder") == 0) {
-            argc--; argv++;
-            this->m_PDESolver.iporder = atoi(argv[1]);
-        } else if (strcmp(argv[1], "-rkorder") == 0) {
-            argc--; argv++;
-            this->m_PDESolver.rkorder = atoi(argv[1]);
-        } else if (strcmp(argv[1], "-hessshift") == 0) {
-            argc--; argv++;
-            this->m_KrylovMethod.hessshift = atof(argv[1]);
-        } else if (strcmp(argv[1], "-distance") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "sl2") == 0) {
-                this->m_Distance.type = SL2;
-	    } else if (strcmp(argv[1], "ncc") == 0) {
-                this->m_Distance.type = NCC;
-            } else {
-                msg = "\n\x1b[31m distance measure not available: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-regnorm") == 0) {
-            argc--; argv++;
-            if (strcmp(argv[1], "h1s") == 0) {
-                this->m_RegNorm.type = H1SN;
-                this->m_RegModel = COMPRESSIBLE;
-            } else if (strcmp(argv[1], "h2s") == 0) {
-                this->m_RegNorm.type = H2SN;
-                this->m_RegModel = COMPRESSIBLE;
-            } else if (strcmp(argv[1], "h3s") == 0) {
-                this->m_RegNorm.type = H3SN;
-                this->m_RegModel = COMPRESSIBLE;
-            } else if (strcmp(argv[1], "h1") == 0) {
-                this->m_RegNorm.type = H1;
-                this->m_RegModel = COMPRESSIBLE;
-            } else if (strcmp(argv[1], "h1s-div") == 0) {
-                this->m_RegNorm.type = H1SN;
-                this->m_RegModel = RELAXEDSTOKES;
-            } else if (strcmp(argv[1], "h1s-stokes") == 0) {
-                this->m_RegNorm.type = H1SN;
-                this->m_RegModel = STOKES;
-            } else if (strcmp(argv[1], "h2") == 0) {
-                this->m_RegNorm.type = H2;
-                this->m_RegModel = COMPRESSIBLE;
-            } else if (strcmp(argv[1], "h3") == 0) {
-                this->m_RegNorm.type = H3;
-                this->m_RegModel = COMPRESSIBLE;
-            } else if (strcmp(argv[1], "l2") == 0) {
-                this->m_RegNorm.type = L2;
-                this->m_RegModel = COMPRESSIBLE;
-            } else {
-                msg = "\n\x1b[31m regularization norm not available: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-beta") == 0) {
-            argc--; argv++;
-            this->m_RegNorm.beta[0] = atof(argv[1]);
-//            this->m_RegNorm.beta[1] = atof(argv[1]);
-        } else if (strcmp(argv[1], "-pcbeta") == 0) {
-            argc--; argv++;
-            this->m_RegNorm.beta[3] = atof(argv[1]);
-        } else if (strcmp(argv[1], "-beta-div") == 0) {
-            argc--; argv++;
-            this->m_RegNorm.beta[2] = atof(argv[1]);
-        } else if (strcmp(argv[1], "-train") == 0) {
-            if (this->m_ParaCont.enabled) {
-                msg = "\n\x1b[31m you can't do training and continuation simultaneously\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(); CHKERRQ(ierr);
-            }
-
-            // perform at least one iteration
-            this->m_OptPara.miniter = 1;
-
-            argc--; argv++;
-            if (strcmp(argv[1], "binary") == 0) {
-                this->m_ParaCont.strategy = PCONTBINSEARCH;
-                this->m_ParaCont.enabled = true;
-            } else if (strcmp(argv[1], "reduce") == 0) {
-                this->m_ParaCont.strategy = PCONTREDUCESEARCH;
-                this->m_ParaCont.enabled = true;
-            } else {
-                msg = "\n\x1b[31m training method not implemented: %s\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(); CHKERRQ(ierr);
-            }
-        } else if (strcmp(argv[1], "-betacont") == 0) {
-           if (this->m_ParaCont.enabled) {
-                msg = "\n\x1b[31m you can't do training and continuation simultaneously\x1b[0m\n";
-                ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-                ierr = this->Usage(true); CHKERRQ(ierr);
-            }
-            // perform at least one iteration
-            this->m_OptPara.miniter = 1;
-            this->m_ParaCont.strategy = PCONTINUATION;
-            this->m_ParaCont.enabled = true;
-
-            argc--; argv++;
-            this->m_ParaCont.targetbeta = atof(argv[1]);
-        } else if (strcmp(argv[1], "-betainit") == 0) {
-            argc--; argv++;
-            this->m_ParaCont.beta0 = atof(argv[1]);
-        } else if (strcmp(argv[1], "-scalecont") == 0) {
-            this->m_ScaleCont.enabled = true;
-        } else if (strcmp(argv[1], "-gridcont") == 0) {
-            this->m_GridCont.enabled = true;
-        } else if (strcmp(argv[1], "-verbosity") == 0) {
-            argc--; argv++;
-            this->m_Verbosity = std::min(atoi(argv[1]), 2);
-        } else if (strcmp(argv[1], "-debug") == 0) {
-            this->m_Verbosity = 3;
-        } else if (strcmp(argv[1], "-develop") == 0) {
-            this->m_Verbosity = 4;
-        } else if (strcmp(argv[1], "-monitordefgrad") == 0) {
-            this->m_Monitor.detdgradenabled = true;
-        } else if (strcmp(argv[1], "-invdefgrad") == 0) {
-            this->m_RegFlags.invdefgrad = true;
-        } else if (strcmp(argv[1], "-synthetic") == 0) {
-            argc--; argv++;
-            this->m_RegFlags.synprobid = atoi(argv[1]);
-            this->m_RegFlags.runsynprob = true;
-        } else if (strcmp(argv[1], "-nozeroinit") == 0) {
-            this->m_RegFlags.zeroinit = false;
-        } else {
-            msg = "\n\x1b[31m argument not valid: %s\x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str(), argv[1]); CHKERRQ(ierr);
-            ierr = this->Usage(true); CHKERRQ(ierr);
-        }
-        argc--; argv++;
-    }
-    
-    for (size_t i = 0; i < config_args.size(); ++i) {
-      delete[] config_args[i];
-    }
-
-    if (this->m_SolveType !=  NOTSET) {
-        ierr = this->SetPresetParameters(); CHKERRQ(ierr);
-    } else {
-        if (this->m_OptPara.fastsolve) {
-            if (this->m_RegNorm.type == H2SN || this->m_RegNorm.type == H2) {
-                this->m_SolveType = FAST_SMOOTH;
-            }
-            if (this->m_RegNorm.type == H1SN || this->m_RegNorm.type == H1) {
-                this->m_SolveType = FAST_AGG;
-            }
-            ierr = this->SetPresetParameters(); CHKERRQ(ierr);
-        }
-    }
-
-    PetscFunctionReturn(ierr);
-}
 
 
 /********************************************************************
@@ -1059,7 +339,7 @@ PetscErrorCode RegOpt::ClearMemory() {
     PetscFunctionBegin;
 
     ierr = this->DestroyFFT(); CHKERRQ(ierr);
-    
+
 
     // clear vectors
     if (this->m_Log.krylovresidual.size()) {
@@ -1113,7 +393,7 @@ PetscErrorCode RegOpt::DestroyFFT() {
 //        accfft_cleanup();
 //        this->m_FFT.plan = NULL;
 //    }
-    
+
     ierr = Free(this->m_FFT_coarse.fft); CHKERRQ(ierr);
     ierr = Free(this->m_FFT.fft); CHKERRQ(ierr);
 
@@ -1139,8 +419,24 @@ PetscErrorCode RegOpt::InitializeFFT() {
     PetscFunctionBegin;
 
     this->Enter(__func__);
-    
+
     if (this->m_Verbosity > 2) {
+      #ifdef REG_HAS_CUDA
+        cudaDeviceProp prop;
+        cudaGetDeviceProperties(&prop, this->m_gpu_id);
+        //printf(", with CUDA on GPU ");
+        //char pciID[32];
+        //cudaDeviceGetPCIBusId(pciID, 32, this->m_gpu_id);
+        char line[1024];
+        sprintf(line, "Rank %i, GPU %i, UUID %02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", 
+            this->rank, this->m_gpu_id,
+           (uint8_t)prop.uuid.bytes[0],  (uint8_t)prop.uuid.bytes[1],  (uint8_t)prop.uuid.bytes[2],  (uint8_t)prop.uuid.bytes[3],
+           (uint8_t)prop.uuid.bytes[4],  (uint8_t)prop.uuid.bytes[5],  (uint8_t)prop.uuid.bytes[6],  (uint8_t)prop.uuid.bytes[7],
+           (uint8_t)prop.uuid.bytes[8],  (uint8_t)prop.uuid.bytes[9],  (uint8_t)prop.uuid.bytes[10], (uint8_t)prop.uuid.bytes[11],
+           (uint8_t)prop.uuid.bytes[12], (uint8_t)prop.uuid.bytes[13], (uint8_t)prop.uuid.bytes[14], (uint8_t)prop.uuid.bytes[15]
+           );
+        DbgMsgCall(line, __LINE__, __FILE__, -1);
+      #endif
         ierr = DbgMsg("initializing data distribution"); CHKERRQ(ierr);
     }
 
@@ -1149,13 +445,13 @@ PetscErrorCode RegOpt::InitializeFFT() {
         ierr = InitializeDataDistribution(this->m_NumThreads, this->m_CartGridDims,
                                           this->m_Domain.mpicomm, false); CHKERRQ(ierr);
     }
-    
+
     // parse grid size for setup
     for (int i = 0; i < 3; ++i) {
         this->m_FFT.nx[i]    = this->m_Domain.nx[i];
         this->m_Domain.hx[i] = PETSC_PI*2.0/static_cast<ScalarType>(this->m_Domain.nx[i]);
     }
-    
+
     fftsetuptime = -MPI_Wtime();
     ierr = Free(this->m_FFT.fft); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_FFT.fft, this, &this->m_FFT); CHKERRQ(ierr);
@@ -1167,9 +463,9 @@ PetscErrorCode RegOpt::InitializeFFT() {
     }
     // compute global and local size
     this->m_FFT.fft->SetDomain();
-    
+
     this->m_FFT.fft->InitFFT();
-    
+
     iporder = this->m_PDESolver.iporder;
     if (this->m_PDESolver.type == SL) {
         if (this->m_Domain.isize[0] < iporder+1 || this->m_Domain.isize[1] < iporder+1) {
@@ -1189,25 +485,25 @@ PetscErrorCode RegOpt::InitializeFFT() {
         ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
         ss.clear(); ss.str(std::string());
     }
-    
+
     this->m_FFT_coarse.nx[0] = this->m_FFT.nx[0]/2;
     this->m_FFT_coarse.nx[1] = this->m_FFT.nx[1]/2;
     this->m_FFT_coarse.nx[2] = this->m_FFT.nx[2]/2;
-    
+
     fftsetuptime = -MPI_Wtime();
     ierr = Free(this->m_FFT_coarse.fft); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_FFT_coarse.fft, this, &this->m_FFT_coarse); CHKERRQ(ierr);
     fftsetuptime += MPI_Wtime();
     this->m_Timer[FFTSETUP][LOG] += fftsetuptime;
-    
+
     this->m_FFT_coarse.fft->InitFFT();
-    
+
     if (this->m_Domain.nl > 1024*1024*1024) {
       ierr = ThrowError("local domain size to large"); CHKERRQ(ierr);
     }
-    
+
     //printf("%p\n", this->m_FFT_coarse.fft);
-        
+
     this->Exit(__func__);
 
     PetscFunctionReturn(ierr);
@@ -1246,6 +542,7 @@ PetscErrorCode RegOpt::Initialize() {
 
     this->m_Diff.diffPDE = SPECTRAL;
     this->m_Diff.diffReg = SPECTRAL;
+    this->m_Diff.fastLeray = false;
 
     this->m_Domain = {};
     this->m_Domain.nl = 0;
@@ -1273,22 +570,23 @@ PetscErrorCode RegOpt::Initialize() {
 
     this->m_RegNorm = {};
     this->m_RegNorm.type = H1SN;
-//    this->m_RegNorm.type = H1SN;                    ///< default regularization norm
+//    this->m_RegNorm.type = H1SN;                  ///< default regularization norm
     this->m_RegNorm.beta[0] = 1E-2;                 ///< default regularization parameter for velocity
     this->m_RegNorm.beta[1] = 1E-4;                 ///< default regularization parameter for norm (idenity)
     this->m_RegNorm.beta[2] = 1E-4;                 ///< default regularization parameter for divergence of velocity
     this->m_RegNorm.beta[3] = 5e-2;                 ///< used for solver of preconditioner
 
     this->m_Distance = {};
-    this->m_Distance.type = SL2;                        ///< default distance measure (squared l2 distance)
-    this->m_Distance.reset = false;                     ///< re-allocate distance measure
-    this->m_Distance.scale = 0; 			///< set default scale for distance measure
+    this->m_Distance.type = SL2;                    ///< default distance measure (squared l2 distance)
+    this->m_Distance.reset = false;                 ///< re-allocate distance measure
+    this->m_Distance.scale = 0;                     ///< set default scale for distance measure
 
     this->m_PDESolver = {};
     this->m_PDESolver.type = SL;                    ///< PDE solver (semi-lagrangian or rk2)
     this->m_PDESolver.cflnumber = 0.5;              ///< CFL number used for adaptive time stepping
     this->m_PDESolver.monitorcflnumber = false;     ///< show CFL number during solve
     this->m_PDESolver.adapttimestep = false;        ///< use adaptive time stepping (based on CFL number)
+    this->m_PDESolver.fastpde = false;              ///< use more accurate (slower) PDE solvers
     this->m_PDESolver.rkorder = 2;                  ///< order of RK method
     this->m_PDESolver.iporder = 3;                  ///< order of interpolation model
     this->m_PDESolver.pdetype = TRANSPORTEQ;        ///< PDE constraint type (transport or continuity equation)
@@ -1297,12 +595,13 @@ PetscErrorCode RegOpt::Initialize() {
     this->m_Sigma[0] = 1.0;
     this->m_Sigma[1] = 1.0;
     this->m_Sigma[2] = 1.0;
-    
+
+    this->m_Mem.reducedmemory = false;             ///< save m for all nt
     this->m_Mem.savestategrad = false;             ///< don't save gradient of state variable
     this->m_Mem.savestategradx = false;             ///< don't save interpolated gradient of state variable
 
 #if defined(PETSC_USE_REAL_SINGLE)
-    this->m_KrylovMethod = {};  
+    this->m_KrylovMethod = {};
     // as in master
     this->m_KrylovMethod.tol[0] = 1E-16;     ///< relative tolerance
     this->m_KrylovMethod.tol[1] = 1E-20;
@@ -1320,6 +619,7 @@ PetscErrorCode RegOpt::Initialize() {
 #endif
     //this->m_KrylovMethod.maxiter = 1000;     ///< max number of iterations
     this->m_KrylovMethod.maxiter = 50;         ///< max number of iterations
+    this->m_KrylovMethod.premaxiter = 0;         ///< max number of iterations
 #if defined(PETSC_USE_REAL_SINGLE)
     // as in master
     this->m_KrylovMethod.reltol = 1E-12;
@@ -1364,6 +664,7 @@ PetscErrorCode RegOpt::Initialize() {
     this->m_KrylovMethod.eigvalsestimated = false;
     this->m_KrylovMethod.checkhesssymmetry = false;
     this->m_KrylovMethod.hessshift = 0.0;
+    this->m_KrylovMethod.h0init = INITM1;
 
     // tolerances for optimization
     this->m_OptPara = {};
@@ -1416,6 +717,8 @@ PetscErrorCode RegOpt::Initialize() {
     this->m_ReadWriteFlags.invresidual = false;     ///< write inverse of residual images to file
     this->m_ReadWriteFlags.defmap = false;          ///< write deformation map to file
     this->m_ReadWriteFlags.deffield = false;        ///< write deformation field / displacement field to file
+    this->m_ReadWriteFlags.invdeffield = false;        ///< write deformation field / displacement field to file
+    this->m_ReadWriteFlags.divdeffield = false;        ///< write deformation field / displacement field to file
     this->m_ReadWriteFlags.velnorm = false;         ///< write norm of velocity field to file
     this->m_ReadWriteFlags.deftemplate = false;     ///< write deformed template image to file
 
@@ -1453,7 +756,10 @@ PetscErrorCode RegOpt::Initialize() {
     this->m_ParaCont.strategy = PCONTOFF;     ///< no continuation
     this->m_ParaCont.enabled = false;         ///< flag for parameter continuation
     this->m_ParaCont.targetbeta = 0.0;        ///< has to be set by user
+    this->m_ParaCont.targetbetaw = 0.0;        ///< has to be set by user
     this->m_ParaCont.beta0 = 1.0;             ///< default initial parameter for parameter continuation
+    this->m_ParaCont.betaw0 = 1e-4;             ///< default initial parameter for parameter continuation
+    this->m_ParaCont.betawmin = 1e-7;             ///< default initial parameter for parameter continuation
 
     // grid continuation
     //this->m_GridCont = {};
@@ -1481,6 +787,7 @@ PetscErrorCode RegOpt::Initialize() {
     this->m_Monitor.detdgradmean = 0.0;
     this->m_Monitor.detdgradbound = 2.5e-1;
     this->m_Monitor.detdgradenabled = false;
+    this->m_Monitor.detdgradcomputed = false;
     this->m_Monitor.jval = 0.0;
     this->m_Monitor.jval0 = 0.0;
     this->m_Monitor.dval = 0.0;
@@ -1503,18 +810,19 @@ PetscErrorCode RegOpt::Initialize() {
 
     this->m_LineLength = 101;
     this->m_StoreCheckPoints = false;
+    this->m_SolverConverged = true;
 
     this->m_Verbosity = 0;                          ///< verbosity level: 0,1,2
 
     ierr = this->ResetTimers(); CHKERRQ(ierr);
     ierr = this->ResetCounters(); CHKERRQ(ierr);
-    
+
 #ifdef REG_HAS_CUDA
     cudaGetDevice(&this->m_gpu_id);
 #endif
     MPI_Comm_size(PETSC_COMM_WORLD, &this->rank_cnt);
     MPI_Comm_rank(PETSC_COMM_WORLD, &this->rank);
-    
+
     // ierr = this->SetupParser(); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
@@ -1524,7 +832,7 @@ PetscErrorCode RegOpt::Initialize() {
 /*PetscErrorCode RegOpt::SetupParser() {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
-  
+
   this->m_Parser.bind("-mr", [&](int ac, char **av) -> int {
     if (ac != 1) return -1;
     this->m_FileNames.mr.push_back(av[0]);
@@ -1573,7 +881,7 @@ PetscErrorCode RegOpt::Initialize() {
   this->m_Parser.add_help("-mrc <int> <files>", "list of template images (*.nii, *.nii.gz, *.hdr), where <int> is the number of images for (registration of vector valued data)");
   this->m_Parser.bind("-mask", this->m_FileNames.mask);
   this->m_Parser.add_help("-mask <file>", "file that contains an indicator function to mask the evaluation of the distance measure; the mask should be smooth (*.nii, *.nii.gz, *.hdr, *.nc)");
-  
+
   this->m_Parser.bind("-nx", [&](int ac, char **av) -> int {
     if (ac != 1) return -1;
     const std::string nxinput = av[0];
@@ -1595,279 +903,12 @@ PetscErrorCode RegOpt::Initialize() {
     return 1;
   });
   this->m_Parser.bind("-nt", this->m_Domain.nt);
-  
+
   PetscFunctionReturn(ierr);
 }*/
 
 
 
-/********************************************************************
- * @brief display usage message for binary
- *******************************************************************/
-PetscErrorCode RegOpt::Usage(bool advanced) {
-    PetscErrorCode ierr = 0;
-    int rank;
-    std::string line;
-    PetscFunctionBegin;
-
-    MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
-
-    line = std::string(this->m_LineLength, '-');
-
-    if (rank == 0) {
-        std::cout << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " usage: claire [options] " << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " where [options] is one or more of the following" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " -config <file>              load additional parameters from config file" << std::endl;
-        std::cout << " -mr <file>                  reference image (*.nii, *.nii.gz, *.hdr)" << std::endl;
-        std::cout << " -mt <file>                  template image (*.nii, *.nii.gz, *.hdr)" << std::endl;
-
-        // ####################### advanced options #######################
-        if (advanced) {
-        std::cout << " -v1 <file>                  x1 component of velocity field (*.nii, *.nii.gz, *.hdr, *.nc)" << std::endl;
-        std::cout << " -v2 <file>                  x2 component of velocity field (*.nii, *.nii.gz, *.hdr, *.nc)" << std::endl;
-        std::cout << " -v3 <file>                  x3 component of velocity field (*.nii, *.nii.gz, *.hdr, *.nc)" << std::endl;
-        std::cout << " -mrc <int> <files>          list of reference images (*.nii, *.nii.gz, *.hdr), where <int>" << std::endl;
-        std::cout << "                             is the number of images for (registration of vector valued data)" << std::endl;
-        std::cout << " -mtc <int> <files>          list of template images (*.nii, *.nii.gz, *.hdr), where <int>" << std::endl;
-        std::cout << "                             is the number of images for (registration of vector valued data)" << std::endl;
-        std::cout << " -mrf <file>                 text file with list of reference images (*.nii, *.nii.gz, *.hdr)," << std::endl;
-        std::cout << "                             where each line is file path (registration of vector valued data)" << std::endl;
-        std::cout << " -mtf <file>                 text file with list of reference images (*.nii, *.nii.gz, *.hdr)," << std::endl;
-        std::cout << "                             where each line is file path (registration of vector valued data)" << std::endl;
-        std::cout << " -mask <file>                file that contains an indicator function to mask the evaluation" << std::endl;
-        std::cout << "                             of the distance measure; the mask should be smooth" << std::endl;
-        std::cout << "                             (*.nii, *.nii.gz, *.hdr, *.nc)" << std::endl;
-        std::cout << " -objwts <w1,w2,...>         weights of the components in the objective function if using -mrc and -mtc" << std::endl;
-        std::cout << "                             ;should be partition of unity" << std::endl;
-        std::cout << " -sigma <int>x<int>x<int>    size of gaussian smoothing kernel applied to input images" << std::endl;
-        std::cout << "                             (e.g., 1x2x1; units: voxel size; if only one value is set" << std::endl;
-        std::cout << "                             (i.e., -sigma 2) uniform smoothing is assumed; default: 1x1x1)" << std::endl;
-        std::cout << " -nc <int>                   number of image components" << std::endl;
-        std::cout << " -disablesmoothing           flag: switch off smoothing of image data" << std::endl;
-        std::cout << " -disablerescaling           flag: switch off rescaling of intensities of image data to [0,1]" << std::endl;
-        std::cout << " -savestategrad              flag: switch on precomputation of state variable gradient (memory: nc*nx*nt*3)" << std::endl;
-        std::cout << " -savestategradx              flag: switch on precomputation of interpolated state variable gradient (memory: nc*nx*nt*3)" << std::endl;
-        }
-        // ####################### advanced options #######################
-
-        std::cout << line << std::endl;
-        std::cout << " -velocity                   write velocity field to file (requires output path; -x option)" << std::endl;
-        std::cout << " -x <path>                   output path (a prefix can be added by doing" << std::endl;
-        std::cout << "                             '-x /output/path/prefix_')" << std::endl;
-
-        // ####################### advanced options #######################
-        if (advanced) {
-        std::cout << " -defgrad                   write deformation gradient to file (full tensor t_ij; each file" << std::endl;
-        std::cout << "                            contains one component of the tensor field)" << std::endl;
-        std::cout << " -detdefgrad                write determinant of deformation gradient to file" << std::endl;
-        std::cout << " -defmap                    write deformation map to file" << std::endl;
-        std::cout << " -deffield                  write deformation field/displacement field to file" << std::endl;
-        std::cout << " -deftemplate               write deformed/transported template image to file" << std::endl;
-        std::cout << " -residual                  write pointwise residual (before and after registration)" << std::endl;
-        std::cout << "                            to file; abs(m1-mR)" << std::endl;
-        std::cout << " -invresidual               write 'inverse' of pointwise residual (before and after" << std::endl;
-        std::cout << "                            registration) to file; 1 - abs(m1-mR)" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " optimization specific parameters" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " -ffttol <dbl>               FFT threshold, zero or negative for none" << std::endl;
-        std::cout << " -optmeth <type>             optimization method" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 gn           Gauss-Newton (default)" << std::endl;
-        std::cout << "                                 fn           full Newton" << std::endl;
-        std::cout << " -opttol <dbl>               tolerance for optimization (default: 1E-2)" << std::endl;
-        std::cout << " -gabs <dbl>                 tolerance for optimization (default: 1E-6)" << std::endl;
-        std::cout << "                                 lower bound for gradient" << std::endl;
-        std::cout << "                                 optimization stops if ||g_k|| <= tol" << std::endl;
-        std::cout << " -stopcond <int>             stopping conditions" << std::endl;
-        std::cout << "                             <int> is one of the following" << std::endl;
-        std::cout << "                                 0            relative change of gradient (default)" << std::endl;
-        std::cout << "                                 1            gradient, update, objective" << std::endl;
-        std::cout << " -maxit <int>                maximum number of newton iterations (default: 50)" << std::endl;
-        std::cout << " -globalization <type>       method for the globalization of optimization problem" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 none         no globalization method" << std::endl;
-        std::cout << "                                 armijo       armijo linesearch" << std::endl;
-        std::cout << "                                 owarmijo     armijo linesearch (orthant wise unconstrained minimization)" << std::endl;
-        std::cout << "                                 morethuente  more thuente linesearch" << std::endl;
-        std::cout << "                                 gpcg         gradient projection, conjugate gradient method" << std::endl;
-        std::cout << "                                 ipm          interior point method" << std::endl;
-        std::cout << " -krylovmethod <type>        solver for reduced space hessian system H[vtilde]=-g" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 pcg          preconditioned conjugate gradient method" << std::endl;
-        std::cout << "                                 fpcg         flexible preconditioned conjugate gradient method" << std::endl;
-        std::cout << "                                 fgmres       flexible generalized minimal residual method" << std::endl;
-        std::cout << "                                 gmres        generalized minimal residual method" << std::endl;
-        std::cout << " -krylovmaxit <int>          maximum number of (inner) Krylov iterations (default: 50)" << std::endl;
-        std::cout << " -krylovfseq <type>          forcing sequence for Krylov solver (tolerance for inner iterations)" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 suplinear     super-linear (default)" << std::endl;
-        std::cout << "                                 quadratic     quadratic" << std::endl;
-        std::cout << "                                 none          exact solve (expensive)" << std::endl;
-        std::cout << " -krylovtol <dbl>            relative tolerance for krylov method (default: 1E-12); forcing sequence" << std::endl;
-        std::cout << "                             needs to be switched off (i.g., use with '-krylovfseq none')" << std::endl;
-        std::cout << " -precond <type>             preconditioner" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 none         no preconditioner (not recommended)" << std::endl;
-        std::cout << "                                 invreg       inverse regularization operator (default)" << std::endl;
-        std::cout << "                                 2level       2-level preconditioner" << std::endl;
-        std::cout << "                                 h0           H(v=0)^-1 preconditioner" << std::endl;
-        std::cout << "                                 h0mg         H(v=0)^-1 preconditioner with multi grid" << std::endl;
-        std::cout << " -gridscale <dbl>            grid scale for 2-level preconditioner (default: 2)" << std::endl;
-        std::cout << " -pcsolver <type>            solver for inversion of preconditioner (in case" << std::endl;
-        std::cout << "                             the 2-level preconditioner is used)" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 cheb         chebyshev method (default)" << std::endl;
-        std::cout << "                                 pcg          preconditioned conjugate gradient method" << std::endl;
-        std::cout << "                                 fpcg         flexible preconditioned conjugate gradient method" << std::endl;
-        std::cout << "                                 gmres        generalized minimal residual method" << std::endl;
-        std::cout << "                                 fgmres       flexible generalized minimal residual method" << std::endl;
-        std::cout << " -pcsolvermaxit <int>        maximum number of iterations for inverting preconditioner; is" << std::endl;
-        std::cout << "                             used for cheb, fgmres and fpcg; default: 10" << std::endl;
-        std::cout << " -reesteigvals <flag>        re-estimate eigenvalues of hessian operator at every iteration" << std::endl;
-        std::cout << "                             (in case a chebyshev method is used to iteratively invert the" << std::endl;
-        std::cout << "                             preconditioner)" << std::endl;
-        std::cout << "                             <flag> is one of the following" << std::endl;
-        std::cout << "                                 newton       every newton iteration" << std::endl;
-        std::cout << "                                 krylov       every krylov iteration" << std::endl;
-        std::cout << " -hessshift <dbl>            add perturbation to hessian" << std::endl;
-        std::cout << " -pctolscale <dbl>           scale for tolerance (preconditioner needs to be inverted more" << std::endl;
-        std::cout << "                             accurately then hessian; used for gmres and pcg; default: 1E-1)" << std::endl;
-        std::cout << " -nonzeroinitialguess        use a non-zero velocity field to compute the initial gradient" << std::endl;
-        std::cout << "                             this is only recommended in case one want to solve more accurately" << std::endl;
-        std::cout << "                             after a warm start (in general for debugging purposes only)" << std::endl;
-        std::cout << " -checksymmetry              check symmetry of hessian operator" << std::endl;
-        std::cout << " -derivativecheck            check gradient/derivative" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " distance measure" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " -distance <type>            distance measure" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 sl2          squared l2-distance (default)" << std::endl;
-        std::cout << "                                 ncc          normalized cross correlation" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " regularization/constraints" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " -regnorm <type>             regularization norm for velocity field" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 h1s          H1-seminorm" << std::endl;
-        std::cout << "                                 h1s-div      H1-seminorm with penalty on div(v); penalty is" << std::endl;
-        std::cout << "                                              controlled by regulariztion parameter '-beta-div' (see" << std::endl;
-        std::cout << "                                              below); default value for regularization parameter" << std::endl;
-        std::cout << "                                              is 1E-4;" << std::endl;
-        std::cout << "                                 h1s-stokes   H1-seminorm with incompressiblity constraint (i.e.," << std::endl;
-        std::cout << "                                              the jacobian is 1; divergence free velocity)" << std::endl;
-        std::cout << "                                 h2s          H2-seminorm" << std::endl;
-//        std::cout << "                                 h3s          H3-seminorm" << std::endl;
-//        std::cout << "                                 h1           H1-norm" << std::endl;
-//        std::cout << "                                 h2           H2-norm" << std::endl;
-//        std::cout << "                                 h3           H3-norm" << std::endl;
-        std::cout << "                                 l2           l2-norm (discouraged)" << std::endl;
-        std::cout << " -beta  <dbl>                set constant regularization parameter for velocity field (default: 1E-2)" << std::endl;
-        std::cout << " -beta-div <dbl>             set constant regularization parameter for mass source map (default: 1E-4);" << std::endl;
-        std::cout << "                             this parameter controls a penalty on divergence of the velocity, i.e.," << std::endl;
-        std::cout << "                             the incompressibility; the penalty is enabled via '-regnorm h1-div'" << std::endl;
-        std::cout << "                             option; details can be found above;" << std::endl;
-        std::cout << " -diffreg <type>             differentiation scheme for regularization" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 spectral      Spectral differentiation(default)" << std::endl;
-        std::cout << "                                 finite        Finite differences" << std::endl;
-        std::cout << "                                 mixed         FD for 1st order, else spectral" << std::endl;
-        std::cout << " -diffpde <type>             differentiation scheme for transport equations" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 spectral      Spectral differentiation(default)" << std::endl;
-        std::cout << "                                 finite        Finite differences" << std::endl;
-        std::cout << " -scalecont                  enable scale continuation (continuation in smoothness of images;" << std::endl;
-        std::cout << "                             i.e., use a multi-scale scheme to solve optimization problem)" << std::endl;
-        std::cout << " -gridcont                   enable grid continuation (continuation in resolution of images;" << std::endl;
-        std::cout << "                             i.e., use multi-resultion scheme to solve optimization problem)" << std::endl;
-        }
-        // ####################### advanced options #######################
-        std::cout << " -fastsolve                  switch on fast solve (preset number of iterations and tolerances to" << std::endl;
-        std::cout << "                             reduce the time to solution; inaccurate solve)" << std::endl;
-        std::cout << " -train <type>               enable estimation of an adequate regularization parameter for" << std::endl;
-        std::cout << "                             velocity field; the measure to decide on regularization parameter is" << std::endl;
-        std::cout << "                             determinant of deformation gradient / jacobian; the user needs to " << std::endl;
-        std::cout << "                             set an adequate bound using the '-jbound' option; two search" << std::endl;
-        std::cout << "                             strategies are implemented, controlled by <type>:" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 binary       perform binary search (recommended)" << std::endl;
-        std::cout << "                                 reduce       reduce parameter by one order until bound is" << std::endl;
-        std::cout << "                                              reached (faster than binary search, but less accurate)" << std::endl;
-        std::cout << " -jbound <dbl>               lower bound on determinant of deformation gradient / jacobian" << std::endl;
-        std::cout << "                             (default: 2E-1); the upper bound is one over lower bound (1/<dbl>);" << std::endl;
-        std::cout << " -betacont <dbl>             do parameter continuation in regularization parameter for velocity" << std::endl;
-        std::cout << "                             until target regularization parameter <dbl> is reached (value must be in (0,1));" << std::endl;
-        std::cout << "                             this option is intended to be used if user has identified an adequate" << std::endl;
-        std::cout << "                             regularization parameter for a particular registration problem  (e.g.," << std::endl;
-        std::cout << "                             identified via the training option above)" << std::endl;
-        std::cout << " -betainit <dbl>             initial regularization weight for parameter continuation (default is 1.0)" << std::endl;
-
-        // ####################### advanced options #######################
-        if (advanced) {
-        std::cout << " -monitordefgrad             enable monitor for determinant of deformation gradient det(grad(y))" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " solver specific parameters (numerics)" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " -pdesolver <type>           numerical time integrator for transport equations" << std::endl;
-        std::cout << "                             <type> is one of the following" << std::endl;
-        std::cout << "                                 sl           semi-Lagrangian method (default; unconditionally stable)" << std::endl;
-        std::cout << "                                              user can set order of rk time integrator for characteristic" << std::endl;
-        std::cout << "                                              via the '-rkorder' option (see below)" << std::endl;
-        std::cout << "                                 rk2          rk2 time integrator (conditionally stable)" << std::endl;
-        std::cout << " -nt <int>                   number of time points (for time integration; default: 4)" << std::endl;
-//        std::cout << " -iporder <int>              order of interpolation model (default is 3)" << std::endl;
-        std::cout << " -rkorder <int>              order of rk time integration used to compute the characteristic (default is 2)" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " memory distribution and parallelism" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " -nthreads <int>             number of threads (default: 1)" << std::endl;
-        std::cout << " -np <int>x<int>             distribution of mpi tasks (cartesian grid) (example: -np 2x4 results" << std::endl;
-        std::cout << "                             results in MPI distribution of size (nx1/2,nx2/4,nx3) for each mpi task)" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " logging" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " -logdistance                log distance measure (user needs to set '-x' option)" << std::endl;
-        std::cout << " -logconvergence             log convergence (residual; user needs to set '-x' option)" << std::endl;
-        std::cout << " -logkrylovres               log residual of krylov subpsace method (user needs to set '-x' option)" << std::endl;
-        std::cout << " -logworkload                log cpu time and counters (user needs to set '-x' option)" << std::endl;
-        std::cout << " -storecheckpoints           store iterates after each iteration (files will be overwritten); this is" << std::endl;
-        std::cout << "                             a safeguard for large scale runs in case the code crashes" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " other parameters/debugging" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << " -iterates                   store/write out iterates (deformed template image and velocity field)" << std::endl;
-        std::cout << " -results                    store intermediate results/data (for scale, grid, and para continuation)" << std::endl;
-        std::cout << " -timeseries                 store time series (use with caution)" << std::endl;
-        std::cout << " -nx <int>x<int>x<int>       grid size (e.g., 32x64x32); allows user to control grid size for synthetic" << std::endl;
-        std::cout << "                             problems; assumed to be uniform if single integer is provided" << std::endl;
-        std::cout << " -format <type>              specify the output format for the images/vector fields; default is NIFTI (*.nii.gz)" << std::endl;
-        std::cout << "                                 nifti        NIFTI format (*.nii.gz; standard in medical imaging)" << std::endl;
-        std::cout << "                                 netcdf       NETCDF format (*.nc; common in simulations/parallel computing)" << std::endl;
-//        std::cout << "                                 hdf5         HDF5 format (*.hdf5)" << std::endl;
-        std::cout << " -synthetic <int>            solve synthetic test problem; <int> ranges from 0 to 3 and defines" << std::endl;
-        std::cout << " -nozeroinit                 don't use zero initial guess for synthetic problems" << std::endl;
-        std::cout << "                             the type of synthetic test problem (use 3 for incompressible velocity)" << std::endl;
-        std::cout << " -verbosity <int>            verbosity level (ranges from 0 to 2; default: 0)" << std::endl;
-        }
-        // ####################### advanced options #######################
-
-        std::cout << line << std::endl;
-        std::cout << " -help                       display a brief version of the user message" << std::endl;
-        std::cout << " -advanced                   display this message" << std::endl;
-        std::cout << line << std::endl;
-        std::cout << line << std::endl;
-    }
-
-    ierr = PetscFinalize(); CHKERRQ(ierr);
-    exit(0);
-
-    PetscFunctionReturn(ierr);
-}
 
 
 
@@ -1877,85 +918,57 @@ PetscErrorCode RegOpt::Usage(bool advanced) {
  *******************************************************************/
 PetscErrorCode RegOpt::CheckArguments() {
     PetscErrorCode ierr = 0;
-    bool readmR = false, readmT = false, loggingenabled = false,
-         readvx1 = false, readvx2 = false, readvx3 = false;
-    ScalarType betav;
-
-    std::string msg;
     PetscFunctionBegin;
 
-    if (!this->m_FileNames.mt.empty()) {readmT = true;}
-    if (!this->m_FileNames.mr.empty()) {readmR = true;}
+    const bool readmT = !this->m_FileNames.mt.empty();
+    const bool readmR = !this->m_FileNames.mr.empty();
+    const bool readvx1 = !this->m_FileNames.iv1.empty();
+    const bool readvx2 = !this->m_FileNames.iv2.empty();
+    const bool readvx3 = !this->m_FileNames.iv3.empty();
+    auto real = [](ScalarType v) { return OptionTable::FormatReal(v, 6); };
 
-    if (!this->m_FileNames.iv1.empty()) {readvx1 = true;}
-    if (!this->m_FileNames.iv2.empty()) {readvx2 = true;}
-    if (!this->m_FileNames.iv3.empty()) {readvx3 = true;}
+#ifndef REG_HAS_PNETCDF
+    if (this->m_FileNames.extension == ".nc") {
+        ierr = CommandLineError("--format netcdf needs a build with PnetCDF (WITH_PNETCDF=yes)"); CHKERRQ(ierr);
+    }
+#endif
 
     if (this->m_KrylovMethod.pctype == H0 || this->m_KrylovMethod.pctype == H0MG) {
-      if (this->m_RegNorm.type != H1SN) {
-        msg = "H0 type preconditioner is only compatible with H1SM";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-        ierr = this->Usage(true); CHKERRQ(ierr);
-      }
+        if (this->m_RegNorm.type != H1SN) {
+            ierr = CommandLineError("--preconditioner h0 and h0mg need an H1-seminorm (--regularization)"); CHKERRQ(ierr);
+        }
     }
 
+    // input images
     if (readmT && readmR) {
-        // check if files exist
-        msg = "file " + this->m_FileNames.mt[0] + " does not exist";
-        ierr = Assert(FileExists(this->m_FileNames.mt[0]), msg); CHKERRQ(ierr);
-        msg = "file " + this->m_FileNames.mr[0] + " does not exist";
-        ierr = Assert(FileExists(this->m_FileNames.mr[0]), msg); CHKERRQ(ierr);
+        for (const std::string& f : this->m_FileNames.mr) {
+            if (!FileExists(f)) {ierr = CommandLineError("reference image '" + f + "' does not exist"); CHKERRQ(ierr);}
+        }
+        for (const std::string& f : this->m_FileNames.mt) {
+            if (!FileExists(f)) {ierr = CommandLineError("template image '" + f + "' does not exist"); CHKERRQ(ierr);}
+        }
         this->m_ReadWriteFlags.readfiles = true;
-    } else if ( (readmT == false) && readmR ) {
-        msg = "\n\x1b[31m you need to assign a template image\x1b[0m\n";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-        ierr = this->Usage(); CHKERRQ(ierr);
-    } else if ( readmT && (readmR == false) ) {
-        msg = "\n\x1b[31m you need to also assign a reference image\x1b[0m\n";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-        ierr = this->Usage(); CHKERRQ(ierr);
-    } else if ( (readmT == false) && (readmR == false) ) {
+    } else if (readmR) {
+        ierr = CommandLineError("a template image is needed (--template <file>)"); CHKERRQ(ierr);
+    } else if (readmT) {
+        ierr = CommandLineError("a reference image is needed (--reference <file>)"); CHKERRQ(ierr);
+    } else {
         this->m_ReadWriteFlags.readfiles = false;
         if (this->m_RegFlags.runsynprob == false) {
-            msg = "\n\x1b[31m either define input images or specify synthetic test problem\x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-            ierr = this->Usage(true); CHKERRQ(ierr);
+            ierr = CommandLineError("give the images (--reference <file> --template <file>) "
+                                    "or a synthetic problem (--synthetic <int>)"); CHKERRQ(ierr);
         }
     }
 
+    // initial guess for the velocity
     if (readvx1 && readvx2 && readvx3) {
-        // check if files exist
-        if (!FileExists(this->m_FileNames.iv1)) {
-            msg = "\n\x1b[31m file '" + this->m_FileNames.iv1 + "' does not exist\x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-            ierr = this->Usage(true); CHKERRQ(ierr);
-        }
-
-        if (!FileExists(this->m_FileNames.iv2)) {
-            msg = "\n\x1b[31m file '" + this->m_FileNames.iv2 + "' does not exist\x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-            ierr = this->Usage(true); CHKERRQ(ierr);
-        }
-        ierr = Assert(FileExists(this->m_FileNames.iv2), msg); CHKERRQ(ierr);
-
-        if (!FileExists(this->m_FileNames.iv3)) {
-            msg = "\n\x1b[31m file '" + this->m_FileNames.iv3 + "' does not exist\x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-            ierr = this->Usage(true); CHKERRQ(ierr);
+        for (const std::string& f : {this->m_FileNames.iv1, this->m_FileNames.iv2, this->m_FileNames.iv3}) {
+            if (!FileExists(f)) {ierr = CommandLineError("velocity component '" + f + "' does not exist"); CHKERRQ(ierr);}
         }
         this->m_ReadWriteFlags.readvelocity = true;
-    } else if ( readvx1 && (!readvx2 || !readvx3) ) {
-        msg = "\n\x1b[31m all velocity components need to be set\x1b[0m\n";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-        ierr = this->Usage(true); CHKERRQ(ierr);
-    } else if ( readvx2 && (!readvx1 || !readvx3) ) {
-        msg = "\n\x1b[31m all velocity components need to be set\x1b[0m\n";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-        ierr = this->Usage(true); CHKERRQ(ierr);
-    } else if ( readvx3 && (!readvx1 || !readvx3) ) {
-        msg = "\n\x1b[31m all velocity components need to be set\x1b[0m\n";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-        ierr = this->Usage(true); CHKERRQ(ierr);
+    } else if (readvx1 || readvx2 || readvx3) {
+        ierr = CommandLineError("all components of the velocity are needed "
+                                "(--velocity-x1, --velocity-x2, --velocity-x3)"); CHKERRQ(ierr);
     } else {
         this->m_ReadWriteFlags.readvelocity = false;
         if (this->m_Verbosity > 2) {
@@ -1963,104 +976,82 @@ PetscErrorCode RegOpt::CheckArguments() {
         }
     }
 
-    if (!this->m_FileNames.mask.empty()) {
-        if(!FileExists(this->m_FileNames.mask)) {
-            msg = "\n\x1b[31m file '" + this->m_FileNames.mask + "' does not exist\x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-            ierr = this->Usage(true); CHKERRQ(ierr);
-        }
+    if (!this->m_FileNames.mask.empty() && !FileExists(this->m_FileNames.mask)) {
+        ierr = CommandLineError("mask '" + this->m_FileNames.mask + "' does not exist"); CHKERRQ(ierr);
     }
-    
-    //std::cout << "number of weights = " << this->m_ObjWts.size() << std::endl;
-    //std::cout << "number of components = " << this->m_Domain.nc << std::endl;
 
-    if (((int)(this->m_ObjWts.size()) != (int)(this->m_Domain.nc)) && !this->m_ObjWts.empty()) {
-        msg = "\n\x1b[31m number of component weights should be equal to the number of image components\x1b[0m\n";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-        ierr = this->Usage(true); CHKERRQ(ierr);
+    // weights of the image components
+    if (!this->m_ObjWts.empty() && static_cast<IntType>(this->m_ObjWts.size()) != this->m_Domain.nc) {
+        ierr = CommandLineError("the number of --component-weights (" + std::to_string(this->m_ObjWts.size())
+                                + ") differs from the number of image components ("
+                                + std::to_string(static_cast<long>(this->m_Domain.nc)) + ")"); CHKERRQ(ierr);
     }
-    
     if (this->m_ObjWts.size() == 1) {
-        msg = "\n\x1b[31m can only use weights in a vector/multi-component registration\n overriding and setting weight to unity\x1b[0m\n";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
+        WrngMsg("--component-weights is only used for several image components; using 1");
         this->m_ObjWts[0] = 1;
     }
-    
-    // If user does not provide Objective Function weights, default it to unity
+    // if the user does not provide weights, they are 1
     if (this->m_ObjWts.empty()) {
-        for (int i=0; i<this->m_Domain.nc; ++i) this->m_ObjWts.push_back(1); 
-    }
-    
-    if (this->m_ParaCont.strategy == PCONTINUATION) {
-        betav = this->m_ParaCont.targetbeta;
-        if (betav <= 0.0 || betav > 1.0) {
-            msg = "\n\x1b[31m target beta not in (0.0,1.0]\x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-            ierr = this->Usage(true); CHKERRQ(ierr);
-        }
+        for (int i = 0; i < this->m_Domain.nc; ++i) this->m_ObjWts.push_back(1);
     }
 
-    if ( this->m_ParaCont.strategy == PCONTBINSEARCH
-        || this->m_ParaCont.strategy == PCONTINUATION ) {
-        betav = this->m_ParaCont.beta0;
+    // choice of the regularization parameter
+    const ParaContType strategy = this->m_ParaCont.strategy;
+    if (strategy == PCONTINUATION || strategy == PCONTINUATION2D) {
+        const ScalarType betav = this->m_ParaCont.targetbeta;
         if (betav <= 0.0 || betav > 1.0) {
-            msg = "\n\x1b[31m initial guess for beta not in (0.0,1.0]\x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-            ierr = this->Usage(true); CHKERRQ(ierr);
+            ierr = CommandLineError("--beta-target must be in (0, 1], got " + real(betav)); CHKERRQ(ierr);
         }
     }
-
+    if (strategy == PCONTINUATION2D) {
+        const ScalarType betaw = this->m_ParaCont.targetbetaw;
+        if (betaw <= 0.0 || betaw > 1.0) {
+            ierr = CommandLineError("--beta-div-target must be in (0, 1], got " + real(betaw)); CHKERRQ(ierr);
+        }
+    }
+    const bool search = strategy == PCONTBINSEARCH || strategy == PCONTBINSEARCH2D || strategy == PCONTREDUCESEARCH;
+    if (search) {
+        // det(grad(y)) is 1 on average, so a bound >= 1 is always reached
+        const ScalarType bound = this->m_Monitor.detdgradbound;
+        if (bound <= 0.0 || bound >= 1.0) {
+            ierr = CommandLineError("--jacobian-bound must be in (0, 1), got " + real(bound)); CHKERRQ(ierr);
+        }
+    }
+    if (search || strategy == PCONTINUATION) {
+        const ScalarType betav = this->m_ParaCont.beta0, betaw = this->m_ParaCont.betaw0;
+        if (betav <= 0.0 || betav > 1.0) {
+            ierr = CommandLineError("--beta-init must be in (0, 1], got " + real(betav)); CHKERRQ(ierr);
+        }
+        if (betaw <= 0.0 || betaw > 1.0) {
+            ierr = CommandLineError("--beta-div-init must be in (0, 1], got " + real(betaw)); CHKERRQ(ierr);
+        }
+    }
     if (this->m_ScaleCont.enabled && this->m_ParaCont.enabled) {
-        msg = "\n\x1b[31m combined parameter and scale continuation not available \x1b[0m\n";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-        ierr = this->Usage(true); CHKERRQ(ierr);
+        ierr = CommandLineError("--scale-continuation cannot be combined with --beta-search or --beta-target"); CHKERRQ(ierr);
     }
 
-    // check output arguments
-    if (this->m_ReadWriteFlags.velocity || this->m_ReadWriteFlags.defgrad
-        || this->m_ReadWriteFlags.detdefgrad || this->m_ReadWriteFlags.defmap
-        || this->m_ReadWriteFlags.residual || this->m_ReadWriteFlags.timeseries
-        || this->m_ReadWriteFlags.iterates) {
-        if (this->m_FileNames.xfolder.empty()) {
-            msg = "\n\x1b[31m output folder needs to be set (-x option) \x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-            ierr = this->Usage(); CHKERRQ(ierr);
-        }
+    // output and logging need an output folder
+    const ReadWriteFlags& w = this->m_ReadWriteFlags;
+    if ((w.velocity || w.defgrad || w.detdefgrad || w.defmap || w.residual || w.timeseries || w.iterates)
+        && this->m_FileNames.xfolder.empty()) {
+        ierr = CommandLineError("--save needs an output folder (--output)"); CHKERRQ(ierr);
     }
-
+    bool loggingenabled = false;
     for (int i = 0; i < NLOGFLAGS; ++i) {
-        if (this->m_Log.enabled[i]) {
-            loggingenabled = true;
-        }
+        if (this->m_Log.enabled[i]) loggingenabled = true;
+    }
+    if (this->m_Log.enabled[LOGKSPRES] || this->m_Log.enabled[LOGRELKSPRES]) {
+        if (this->m_Verbosity <= 1) this->m_Verbosity = 2;
+    }
+    if (loggingenabled && this->m_FileNames.xfolder.empty()) {
+        ierr = CommandLineError("--log needs an output folder (--output)"); CHKERRQ(ierr);
     }
 
-    if (this->m_Log.enabled[LOGKSPRES]) {
-        if (this->m_Verbosity <= 1) {
-            this->m_Verbosity = 2;
-        }
-    }
-
-    // check output arguments
-    if (loggingenabled) {
-        if (this->m_FileNames.xfolder.empty()) {
-            msg = "\x1b[31m output folder needs to be set (-x option) \x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-            ierr = this->Usage(true); CHKERRQ(ierr);
-        }
-    }
-
-    // check time integration agruments
     if (this->m_PDESolver.rkorder != 2 && this->m_PDESolver.rkorder != 4) {
-        msg = "\x1b[31m options for -rkorder are 2 and 4\x1b[0m\n";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-        ierr = this->Usage(true); CHKERRQ(ierr);
+        ierr = CommandLineError("--rk-order must be 2 or 4, got " + std::to_string(this->m_PDESolver.rkorder)); CHKERRQ(ierr);
     }
-
-    if (this->m_KrylovMethod.pctolscale < 0.0
-        || this->m_KrylovMethod.pctolscale >= 1.0) {
-        msg = "\x1b[31m tolerance for precond solver out of bounds; not in (0,1)\x1b[0m\n";
-        ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
-        ierr = this->Usage(true); CHKERRQ(ierr);
+    if (this->m_KrylovMethod.pctolscale < 0.0 || this->m_KrylovMethod.pctolscale >= 1.0) {
+        ierr = CommandLineError("--pc-rtol-factor must be in [0, 1), got " + real(this->m_KrylovMethod.pctolscale)); CHKERRQ(ierr);
     }
 
     ierr = Assert(this->m_NumThreads > 0, "omp threads < 0"); CHKERRQ(ierr);
@@ -2088,7 +1079,7 @@ PetscErrorCode RegOpt::DoSetup(bool dispteaser) {
     if (dispteaser) {
         ierr = this->DisplayOptions(); CHKERRQ(ierr);
     }
-    
+
     this->m_SetupDone = true;
 
     this->Exit(__func__);
@@ -2209,7 +1200,7 @@ PetscErrorCode RegOpt::SetupGridCont() {
     PetscFunctionBegin;
 
     this->Enter(__func__);
-    
+
 #if defined(REG_HAS_CUDA)
     ierr = DbgMsg("Grid continuation not implemented for GPU"); CHKERRQ(ierr);
 #else
@@ -2272,7 +1263,7 @@ PetscErrorCode RegOpt::SetupGridCont() {
 
         this->m_GridCont.ng[j] = ng;  // set global size
 
-        // get the local sizes        
+        // get the local sizes
         nalloc = accfft_local_size_dft_r2c_t<ScalarType>(nx, isize, istart, osize, ostart, this->m_Domain.mpicomm);
         this->m_GridCont.nalloc[j] = nalloc;
 
@@ -2429,7 +1420,7 @@ PetscErrorCode RegOpt::DisplayOptions() {
         //std::copy(this->m_ObjWts.begin(), this->m_ObjWts.end(), std::ostream_iterator<ScalarType>(objwts, ","));
         //std::cout << std::left << std::setw(indent) << " objective function weights"
         //          << objwts.str().c_str() << std::endl;
-        
+
         // display distance measure
         std::cout << std::left << std::setw(indent) <<" regularization model v";
         if ((this->m_ParaCont.strategy == PCONTBINSEARCH) || (this->m_ParaCont.strategy == PCONTREDUCESEARCH)) {
@@ -2482,6 +1473,9 @@ PetscErrorCode RegOpt::DisplayOptions() {
                 std::cout << "binary search" << std::endl;
             } else if (this->m_ParaCont.strategy == PCONTREDUCESEARCH) {
                 std::cout << "search by reduction" << std::endl;
+            }
+            else if (this->m_ParaCont.strategy == PCONTBINSEARCH2D) {
+                std::cout << "2D binary search" << std::endl;
             }
             std::cout << std::left << std::setw(indent) << " "
                       << std::setw(align) << "bound det(grad(y))"
@@ -2545,7 +1539,7 @@ PetscErrorCode RegOpt::DisplayOptions() {
 
             // display parameters and tolerances
             std::cout << std::left << std::setw(indent) <<" parameter continuation";
-            if (this->m_ParaCont.strategy == PCONTINUATION) {
+            if (this->m_ParaCont.strategy == PCONTINUATION or this->m_ParaCont.strategy == PCONTINUATION2D) {
                 std::cout << "enabled" << std::endl;
             } else if (this->m_ParaCont.strategy == PCONTOFF) {
                 std::cout << "disabled" << std::endl;
@@ -2753,6 +1747,12 @@ PetscErrorCode RegOpt::DisplayOptions() {
                     twolevel = true;
                     break;
                 }
+                case SYMMG:
+                {
+                    std::cout << "2 level (multi-grid) with default MatVec" << std::endl;
+                    twolevel = true;
+                    break;
+                }
                 case NOPC:
                 {
                     std::cout << "none" << std::endl;
@@ -2924,11 +1924,11 @@ PetscErrorCode RegOpt::ResetTimers() {
     PetscFunctionBegin;
 
     this->Enter(__func__);
-    
+
     if (this->m_Verbosity > 2) {
         ierr = DbgMsg("resetting timers"); CHKERRQ(ierr);
     }
-    
+
 #ifdef ZEITGEIST
     for (auto zg : ZeitGeist::zgMap()) {
       zg.second.Reset();
@@ -3015,6 +2015,28 @@ PetscErrorCode RegOpt::StartTimer(TimerType id) {
 }
 
 
+/********************************************************************
+ * @brief stop setup timer (checks if running)
+ *******************************************************************/
+PetscErrorCode RegOpt::GetTimer(TimerType id, double& val) {
+    PetscErrorCode ierr = 0;
+    std::string msg;
+
+    PetscFunctionBegin;
+
+    this->Enter(__func__);
+
+    msg = "fatal error: timer has not been started";
+    ierr = Assert(this->m_TimerIsRunning[id], msg); CHKERRQ(ierr);
+
+    double tmp = this->m_TempTimer[id] + MPI_Wtime();
+    val = this->m_Timer[id][LOG] + tmp;
+
+
+    this->Exit(__func__);
+
+    PetscFunctionReturn(ierr);
+}
 
 
 /********************************************************************
@@ -3267,7 +2289,11 @@ PetscErrorCode RegOpt::WriteLogFile(bool coarse) {
     }
 
     if (this->m_Log.enabled[LOGKSPRES]) {
-        ierr = this->WriteKSPLog(); CHKERRQ(ierr);
+        ierr = this->WriteKSPLog(false); CHKERRQ(ierr);
+    }
+    
+    if (this->m_Log.enabled[LOGRELKSPRES]) {
+        ierr = this->WriteKSPLog(true); CHKERRQ(ierr);
     }
 
     if (this->m_Log.enabled[LOGCONV] || this->m_Log.enabled[LOGDIST] || this->m_Log.enabled[LOGGRAD]) {
@@ -4130,6 +3156,34 @@ PetscErrorCode RegOpt::WriteConvergenceLog() {
     path = this->m_FileNames.xfolder;
 
     if (rank == 0) {
+#ifdef WITH_DEVELOP
+        // create output file
+        fn = path + "convergence" + this->m_PostFix + ".csv";
+        logwriter.open(fn.c_str());
+        ierr = Assert(logwriter.is_open(), "could not open log file for writing"); CHKERRQ(ierr);
+  
+        logwriter << "idx,time,level,GN_step,K_iter,GN_iter,dist,reg,obj,grad" << std::endl;
+
+        n = static_cast<int>(this->m_Log.distance.size());
+        for (int i = 0; i < n; ++i) {
+          ss << std::scientific << std::right
+             << i << ","
+             << this->m_Log.GNtime[i] << ","
+             << this->m_Log.GNlevel[i] << ","
+             << this->m_Log.GNstep[i] << ","
+             << this->m_Log.GNKiter[i] << ","
+             << this->m_Log.newtoniterations[i] << ","
+             << this->m_Log.distance[i] << ","
+             << this->m_Log.regularization[i] << ","
+             << this->m_Log.objective[i] << ",";
+          if (this->m_Log.gradnorm.size() == this->m_Log.distance.size())
+            ss << this->m_Log.gradnorm[i];
+          logwriter << ss.str() << std::endl;
+          ss.str(std::string()); ss.clear();
+        }
+        logwriter.close();  // close logger
+#endif
+
         // create output file
         fn = path + "claire-distance-measure-trend" + this->m_PostFix + ".log";
         logwriter.open(fn.c_str());
@@ -4190,6 +3244,13 @@ PetscErrorCode RegOpt::WriteConvergenceLog() {
         }
         logwriter.close();  // close logger
     }
+    
+#ifdef WITH_DEVELOP
+    this->m_Log.GNKiter.clear();
+    this->m_Log.GNstep.clear();
+    this->m_Log.GNlevel.clear();
+    this->m_Log.GNtime.clear();
+#endif
 
     if (this->m_Log.newtoniterations.size()) {
         this->m_Log.newtoniterations.clear();
@@ -4222,7 +3283,7 @@ PetscErrorCode RegOpt::WriteConvergenceLog() {
 /********************************************************************
  * @brief write out logging information for krylov method
  *******************************************************************/
-PetscErrorCode RegOpt::WriteKSPLog() {
+PetscErrorCode RegOpt::WriteKSPLog(bool rel) {
     PetscErrorCode ierr = 0;
     int rank, n;
     std::ofstream logwriter;
@@ -4237,20 +3298,61 @@ PetscErrorCode RegOpt::WriteKSPLog() {
     path = this->m_FileNames.xfolder;
 
     if (rank == 0) {
+#ifdef WITH_DEVELOP
+        // create output file
+        fn = path + "krylov-residual" + this->m_PostFix + ".csv";
+        logwriter.open(fn.c_str());
+        ierr = Assert(logwriter.is_open(), "could not open file for writing"); CHKERRQ(ierr);
+        
+        logwriter << "idx,time,level,GN_iter,GN_step,K_iter,K_step,res" << std::endl;
+        
+        n = static_cast<int>(this->m_Log.krylovresidual.size());
+        for (int i = 0; i < n; ++i) {
+            ss << std::scientific << std::right
+               << i << ","
+               << this->m_Log.KSPtimestamp[i] << ","
+               << this->m_Log.KSPlevel[i] << ","
+               << this->m_Log.KSPGNiter[i] << ","
+               << this->m_Log.KSPGNstep[i] << ","
+               << this->m_Log.KSPKiter[i] << ","
+               << this->m_Log.kryloviterations[i] << ","
+               << this->m_Log.krylovresidual[i];
+            logwriter << ss.str() << std::endl;
+            ss.str(std::string()); ss.clear();
+        }
+        logwriter.close();  // close logger
+#endif
+
         // create output file
         fn = path + "claire-krylov-method-residual" + this->m_PostFix + ".log";
         logwriter.open(fn.c_str());
         ierr = Assert(logwriter.is_open(), "could not open file for writing"); CHKERRQ(ierr);
         n = static_cast<int>(this->m_Log.krylovresidual.size());
         for (int i = 0; i < n; ++i) {
+          if (rel) {
+            if (i == 0)
+              ss << std::scientific << this->m_Log.krylovresidual[i] << std::endl << std::endl;
+            if (i > 0 && this->m_Log.kryloviterations[i] == 0)
+              ss << std::endl;
+            ss << std::scientific << static_cast<double>(this->m_Log.krylovresidual[i])/static_cast<double>(this->m_Log.krylovresidual[0]);
+          } else {
             ss << std::scientific << std::right
                << std::setw(2) << this->m_Log.kryloviterations[i]
                << std::setw(20) << this->m_Log.krylovresidual[i];
+          }
             logwriter << ss.str() << std::endl;
             ss.str(std::string()); ss.clear();
         }
         logwriter.close();  // close logger
     }
+
+#ifdef WITH_DEVELOP
+    this->m_Log.KSPlevel.clear();
+    this->m_Log.KSPGNiter.clear();
+    this->m_Log.KSPGNstep.clear();
+    this->m_Log.KSPKiter.clear();
+    this->m_Log.KSPtimestamp.clear();
+#endif
 
     // clear vectors
     if (this->m_Log.krylovresidual.size()) {
@@ -4296,7 +3398,7 @@ PetscErrorCode RegOpt::DisplayTimeToSolution() {
 
     this->Enter(__func__);
 
-    time = this->m_Timer[T2SEXEC][MAX];
+    time = this->m_Timer[T2SEXEC][MAX]; 
 
     hours    = time / 3600.0;
     minutes  = (hours   - floor(hours))   *   60.0;
@@ -4310,7 +3412,8 @@ PetscErrorCode RegOpt::DisplayTimeToSolution() {
     MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
     ierr = PetscPrintf(PETSC_COMM_WORLD, "%s\n", line.c_str()); CHKERRQ(ierr);
 
-    ss  << "computation finished (elapsed cpu time "
+    // T2SEXEC times the optimization solve only (wall clock; setup and I/O excluded)
+    ss  << "computation finished (solver wall-clock time "
         << floor(hours) << " h "
         << floor(minutes) << " m "
         << floor(seconds) << " s "

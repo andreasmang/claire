@@ -72,7 +72,7 @@ PetscErrorCode CLAIRE::Initialize() {
     this->m_AdjointVariable = NULL;     ///< adjoint variable
     this->m_IncStateVariable = NULL;    ///< incremental state variable
     this->m_IncAdjointVariable = NULL;  ///< incremental adjoint variable
-    
+
     this->m_CoarseReg = nullptr;
     this->m_CoarseRegOpt = nullptr;
 
@@ -85,7 +85,7 @@ PetscErrorCode CLAIRE::Initialize() {
 PetscErrorCode CLAIRE::ClearMemory(void) {
     PetscErrorCode ierr = 0;
     PetscFunctionBegin;
-    
+
 #ifdef ZEITGEIST
     if (this->m_Opt->m_Domain.level == 0) {
       Msg("-----------------------------------------------------------------------------------------------------");
@@ -103,11 +103,11 @@ PetscErrorCode CLAIRE::ClearMemory(void) {
     }
 #endif
 #ifdef REG_HAS_CUDA
-  if (this->m_Opt->m_Verbosity > 2) {
+  if (this->m_Opt->m_Verbosity > 1) {
     cudaPrintDeviceMemory();
   }
 #endif
-    
+
     ierr = Free(this->m_CoarseReg); CHKERRQ(ierr);
     if (this->m_CoarseRegOpt) {
       this->m_CoarseRegOpt->m_FFT.fft = nullptr;
@@ -116,7 +116,7 @@ PetscErrorCode CLAIRE::ClearMemory(void) {
 
     // delete all variables
     ierr = this->ClearVariables(); CHKERRQ(ierr);
-  
+
     PetscFunctionReturn(ierr);
 }
 
@@ -139,7 +139,7 @@ PetscErrorCode CLAIRE::ClearVariables(void) {
       ierr = DbgMsg2(ss.str()); CHKERRQ(ierr);
       ss.clear(); ss.str(std::string());
     }
-    
+
     Free(this->m_StateVariable);
     Free(this->m_AdjointVariable);
     Free(this->m_IncStateVariable);
@@ -151,26 +151,26 @@ PetscErrorCode CLAIRE::ClearVariables(void) {
 PetscErrorCode CLAIRE::CreateCoarseReg() {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
-  
+
   ierr = Assert(this->m_CoarseRegOpt != nullptr, "coarse grid RegOpt not initialized"); CHKERRQ(ierr);
-  
+
   ierr = AllocateOnce<CLAIRE>(this->m_CoarseReg, this->m_CoarseRegOpt); CHKERRQ(ierr);
-  
+
   PetscFunctionReturn(ierr);
 }
 
 PetscErrorCode CLAIRE::InitializeCoarseReg() {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
-  
+
   ierr = Assert(this->m_Opt != nullptr, "fine grid RegOpt not initialized"); CHKERRQ(ierr);
-  
+
   //printf("%p\n", this->m_Opt->m_FFT_coarse.fft);
   //ierr = Assert(this->m_Opt->m_FFT.fft != nullptr, "no FFT"); CHKERRQ(ierr);
   if (this->m_Opt->m_FFT_coarse.fft) {
-    
+
     ierr = AllocateOnce(this->m_CoarseRegOpt, *this->m_Opt); CHKERRQ(ierr);
-  
+
     this->m_CoarseRegOpt->m_FFT = this->m_Opt->m_FFT_coarse;
     this->m_CoarseRegOpt->m_FFT_coarse.fft = nullptr;
     this->m_CoarseRegOpt->m_Domain.level = this->m_Opt->m_Domain.level;
@@ -188,14 +188,14 @@ PetscErrorCode CLAIRE::InitializeCoarseReg() {
       this->m_CoarseRegOpt->m_Domain.hx[i] = 2.*PETSC_PI/static_cast<ScalarType>(this->m_CoarseRegOpt->m_Domain.nx[i]);
     }
     this->m_CoarseRegOpt->m_SetupDone = true;
-    
+
     ierr = this->CreateCoarseReg(); CHKERRQ(ierr);
-    
+
     ierr = this->m_CoarseReg->SetControlVariable(nullptr); CHKERRQ(ierr);
-    
+
     ierr = this->m_CoarseReg->InitializeSolver();
   }
-  
+
   PetscFunctionReturn(ierr);
 }
 
@@ -211,14 +211,16 @@ PetscErrorCode CLAIRE::InitializeSolver(void) {
 
     ierr = AllocateOnce(this->m_StateVariable, this->m_Opt, true, true); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_AdjointVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
-    ierr = AllocateOnce(this->m_IncAdjointVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
-    ierr = AllocateOnce(this->m_IncStateVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
+    if (this->m_Opt->m_OptPara.method == FULLNEWTON) {
+      ierr = AllocateOnce(this->m_IncAdjointVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
+      ierr = AllocateOnce(this->m_IncStateVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
+    }
 
     ierr = AllocateOnce(this->m_WorkVecField1, this->m_Opt); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkVecField2, this->m_Opt); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkVecField3, this->m_Opt); CHKERRQ(ierr);
-    
-    
+
+
     ierr = AllocateOnce(this->m_WorkVecField4, this->m_Opt); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkScaField1, this->m_Opt, this->m_WorkVecField4->m_X1); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkScaField2, this->m_Opt, this->m_WorkVecField4->m_X2); CHKERRQ(ierr);
@@ -231,28 +233,25 @@ PetscErrorCode CLAIRE::InitializeSolver(void) {
         ierr = this->m_SemiLagrangianMethod->ComputeTrajectory(this->m_VelocityField, "state"); CHKERRQ(ierr);
         ierr = this->m_SemiLagrangianMethod->ComputeTrajectory(this->m_VelocityField, "adjoint"); CHKERRQ(ierr);
     }*/
-
     //ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
     ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
     if (this->m_DeformationFields != NULL) {
       this->m_DeformationFields->SetDifferentiation(this->m_Differentiation);
     }
-
     if (this->m_Regularization == NULL) {
         ierr = this->SetupRegularization(); CHKERRQ(ierr);
     }
-    
     if (this->m_TransportProblem == nullptr) {
         ierr = this->SetupTransportProblem(); CHKERRQ(ierr);
     }
-    
     if (this->m_Opt->m_PDESolver.type == SL) {
       ierr = Assert(this->m_VelocityField != NULL, "null pointer"); CHKERRQ(ierr);
       ierr = this->m_TransportProblem->InitializeControlVariable(this->m_VelocityField); CHKERRQ(ierr);
     }
-    
-    //ierr = this->InitializeCoarseReg(); CHKERRQ(ierr);
-    
+    if (this->m_Opt->m_KrylovMethod.pctype == SYMMG) {
+      ierr = this->InitializeCoarseReg(); CHKERRQ(ierr);
+    }
+
     this->m_Opt->Exit(__func__);
 
     PetscFunctionReturn(ierr);
@@ -431,8 +430,8 @@ PetscErrorCode CLAIRE::GetFinalState(Vec m1) {
         nt = 0; // we did not store the time history
     }
 
-    // copy m(t=1) to m_1
-    ierr = this->m_StateVariable->GetFrame(m1, nt);
+    // copy m(t=1) to m_1 (m1 must be a vector of the solver's type, e.g., from reg::VecCreate)
+    ierr = this->m_StateVariable->GetFrame(m1, nt); CHKERRQ(ierr);
 
     this->m_Opt->Exit(__func__);
 
@@ -486,7 +485,7 @@ PetscErrorCode CLAIRE::SolveForwardProblem(Vec m1, Vec m0) {
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
-    
+
     DebugGPUStartEvent(__FUNCTION__);
 
     ierr = Assert(m0 != NULL, "null pointer"); CHKERRQ(ierr);
@@ -505,7 +504,7 @@ PetscErrorCode CLAIRE::SolveForwardProblem(Vec m1, Vec m0) {
     }
 
     DebugGPUStopEvent();
-    
+
     this->m_Opt->Exit(__func__);
 
     PetscFunctionReturn(ierr);
@@ -523,7 +522,7 @@ PetscErrorCode CLAIRE::SolveAdjointProblem(Vec l0, Vec m1) {
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
-    
+
     DebugGPUStartEvent(__FUNCTION__);
 
     ierr = Assert(m1 != NULL, "null pointer"); CHKERRQ(ierr);
@@ -532,7 +531,7 @@ PetscErrorCode CLAIRE::SolveAdjointProblem(Vec l0, Vec m1) {
 
     // allocate state variable
     ierr = AllocateOnce(this->m_StateVariable, this->m_Opt, 0.0, true, true); CHKERRQ(ierr);
-    
+
     // copy memory for m_1
     ierr = this->m_StateVariable->SetFrame(m1, nt); CHKERRQ(ierr);
 
@@ -541,7 +540,7 @@ PetscErrorCode CLAIRE::SolveAdjointProblem(Vec l0, Vec m1) {
 
     // copy memory for lambda0
     ierr = this->m_AdjointVariable->GetFrame(l0, 0); CHKERRQ(ierr);
-    
+
     DebugGPUStopEvent();
 
     this->m_Opt->Exit(__func__);
@@ -559,7 +558,7 @@ PetscErrorCode CLAIRE::SetStateVariable(Vec m) {
     this->m_Opt->Enter(__func__);
 
     ierr = Assert(m != NULL, "null pointer"); CHKERRQ(ierr);
-    
+
     if (this->m_Opt->m_Verbosity > 2) {
         ierr = DbgMsg2("setting state variable"); CHKERRQ(ierr);
     }
@@ -668,12 +667,12 @@ PetscErrorCode CLAIRE::EvaluateDistanceMeasure(ScalarType* D) {
 
     //ZeitGeist_define(EVAL_DIST);
     //ZeitGeist_tick(EVAL_DIST);
-    
+
     ierr = Assert(this->m_ReferenceImage != NULL, "null pointer"); CHKERRQ(ierr);
-    
+
     // compute solution of state equation
     ierr = this->SolveStateEquation(); CHKERRQ(ierr);
-    
+
     ierr = Assert(this->m_StateVariable != NULL, "null pointer"); CHKERRQ(ierr);
 
     // allocate distance measure
@@ -684,7 +683,7 @@ PetscErrorCode CLAIRE::EvaluateDistanceMeasure(ScalarType* D) {
     if (this->m_DistanceMeasure == NULL) {
         ierr = this->SetupDistanceMeasure(); CHKERRQ(ierr);
     }
-    
+
     ierr = AllocateOnce(this->m_WorkVecField4, this->m_Opt); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkScaField1, this->m_Opt, this->m_WorkVecField4->m_X1); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkScaField2, this->m_Opt, this->m_WorkVecField4->m_X2); CHKERRQ(ierr);
@@ -692,11 +691,12 @@ PetscErrorCode CLAIRE::EvaluateDistanceMeasure(ScalarType* D) {
 
     // set state variable
     ierr = this->m_DistanceMeasure->SetStateVariable(this->m_StateVariable); CHKERRQ(ierr);
-    ierr = this->m_DistanceMeasure->SetWorkScaField(this->m_WorkScaField1); CHKERRQ(ierr);
+    ierr = this->m_DistanceMeasure->SetWorkScaField(this->m_WorkScaField1, 1); CHKERRQ(ierr);
+    ierr = this->m_DistanceMeasure->SetWorkScaField(this->m_WorkScaField2, 2); CHKERRQ(ierr);
 
     // evaluate distance measure
     ierr = this->m_DistanceMeasure->EvaluateFunctional(D); CHKERRQ(ierr);
-    
+
     //ZeitGeist_tock(EVAL_DIST);
 
     this->m_Opt->Exit(__func__);
@@ -714,7 +714,7 @@ PetscErrorCode CLAIRE::EvaluateObjective(ScalarType* J, Vec v) {
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
-    
+
     if (this->m_Opt->m_Verbosity > 2) {
         ierr = DbgMsg2("evaluating objective"); CHKERRQ(ierr);
     }
@@ -728,7 +728,7 @@ PetscErrorCode CLAIRE::EvaluateObjective(ScalarType* J, Vec v) {
       ierr = AllocateOnce(this->m_VelocityField, this->m_Opt); CHKERRQ(ierr);
       ierr = this->m_VelocityField->SetComponents(v); CHKERRQ(ierr);
     //}
-    
+
     if (this->m_Regularization == NULL) {
         ierr = this->SetupRegularization(); CHKERRQ(ierr);
     }
@@ -743,7 +743,7 @@ PetscErrorCode CLAIRE::EvaluateObjective(ScalarType* J, Vec v) {
 
     // evaluate the regularization model
     ierr = this->EvaluateDistanceMeasure(&D); CHKERRQ(ierr);
-    
+
     ZeitGeist_define(OBJ_REG);
     ZeitGeist_tick(OBJ_REG);
     ierr = this->IsVelocityZero(); CHKERRQ(ierr);
@@ -764,7 +764,7 @@ PetscErrorCode CLAIRE::EvaluateObjective(ScalarType* J, Vec v) {
 
     // add up the contributions
     *J = D + R;
-    
+
     // store for access (e.g., used in coupling)
     this->m_Opt->m_Monitor.jval = *J;
     this->m_Opt->m_Monitor.dval = D;
@@ -832,7 +832,7 @@ PetscErrorCode CLAIRE::EvaluateGradient(Vec g, Vec v) {
         ierr = DbgMsg2(ss.str()); CHKERRQ(ierr);
         ss.clear(); ss.str(std::string());
     }
-    
+
     /*if (this->m_Opt->m_Verbosity > 1) {
       CFLStatKernel kernel;
       kernel.dt = 1.0/static_cast<ScalarType>(this->m_Opt->m_Domain.nt);
@@ -841,20 +841,20 @@ PetscErrorCode CLAIRE::EvaluateGradient(Vec g, Vec v) {
       kernel.h *= 4; //this->m_Opt->m_Domain.isize[0];
       kernel.ng = static_cast<ScalarType>(this->m_Opt->m_Domain.ng);
       kernel.nl = this->m_Opt->m_Domain.nl;
-      
+
       ierr = this->m_VelocityField->GetArraysRead(kernel.pV); CHKERRQ(ierr);
-      
+
       ScalarType res = 0;
-      
+
       kernel.CFLx(res);
       MPI_Allreduce(MPI_IN_PLACE, &res, 1, MPIU_REAL, MPI_SUM, PETSC_COMM_WORLD);
-      
+
       res /= static_cast<ScalarType>(this->m_Opt->m_Domain.ng);
-      
+
       ss  << "Vx*dt > slab_size: " << res*100 << "%%";
       ierr = DbgMsg2(ss.str()); CHKERRQ(ierr);
       ss.clear(); ss.str(std::string());
-      
+
       ierr = this->m_VelocityField->RestoreArrays(); CHKERRQ(ierr);
     }*/
 
@@ -862,44 +862,43 @@ PetscErrorCode CLAIRE::EvaluateGradient(Vec g, Vec v) {
     // and compute body force \int_0^1 grad(m)\lambda dt
     // which is assigned to work vecfield 2
     ierr = this->SolveAdjointEquation(); CHKERRQ(ierr);
-    
+
     ierr = this->m_WorkVecField2->DebugInfo("adjoint grad", __LINE__, __FILE__); CHKERRQ(ierr);
 
-    // evaluate gradient of regularization model
-    ierr = this->IsVelocityZero(); CHKERRQ(ierr);
-    
-    if (this->m_VelocityIsZero) {
-        // \vect{g}_v = \D{K}[\vect{b}]
-        if (g != NULL) {
-            ierr = this->m_WorkVecField2->GetComponents(g); CHKERRQ(ierr);
+    switch (this->m_Opt->m_OptPara.gradtype) {
+        case L2GRAD:
+        {
+            // evaluate gradient of regularization model
+            ierr = this->IsVelocityZero(); CHKERRQ(ierr);
+            if (this->m_VelocityIsZero) {
+              // \vect{g}_v = \D{K}[\vect{b}]
+              if (g != NULL) {
+                ierr = this->m_WorkVecField2->GetComponents(g); CHKERRQ(ierr);
+              }
+            } else {
+              // evaluate l2 gradient
+              ierr = this->EvaluateL2Gradient(g); CHKERRQ(ierr);
+            }
+            break;
         }
-    } else {
-        switch (this->m_Opt->m_OptPara.gradtype) {
-            case L2GRAD:
-            {
-                // evaluate l2 gradient
-                ierr = this->EvaluateL2Gradient(g); CHKERRQ(ierr);
-                break;
-            }
-/*
-            case SGRAD:
-            {
-                // evaluate sobolev gradient
-                ierr = this->EvaluateSobolevGradient(g, false); CHKERRQ(ierr);
-                break;
-            }
-            case SYMSGRAD:
-            {
-                // evaluate sobolev gradient
-                ierr = this->EvaluateSobolevGradient(g, true); CHKERRQ(ierr);
-                break;
-            }
-*/
-            default:
-            {
-                ierr = ThrowError("operator not implemented"); CHKERRQ(ierr);
-                break;
-            }
+
+        case SGRAD:
+        {
+            // evaluate sobolev gradient
+            ierr = this->EvaluateSobolevGradient(g, false); CHKERRQ(ierr);
+            break;
+        }
+        case SYMSGRAD:
+        {
+            // evaluate sobolev gradient
+            ierr = this->EvaluateSobolevGradient(g, true); CHKERRQ(ierr);
+            break;
+        }
+
+        default:
+        {
+            ierr = ThrowError("operator not implemented"); CHKERRQ(ierr);
+            break;
         }
     }
 
@@ -916,7 +915,7 @@ PetscErrorCode CLAIRE::EvaluateGradient(Vec g, Vec v) {
             ss.clear(); ss.str(std::string());
         }
     }
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
       if(this->m_StateVariable) this->m_StateVariable->DebugInfo("state       ",__LINE__,__FILE__);
       else DbgMsg3("state            : nullptr");
@@ -963,19 +962,19 @@ PetscErrorCode CLAIRE::EvaluateL2Gradient(Vec g) {
 
     // evaluate / apply gradient operator for regularization
     //ierr = this->m_Regularization->EvaluateGradient(this->m_WorkVecField1, this->m_VelocityField); CHKERRQ(ierr);
-    
-    if (this->m_Opt->m_Diff.diffReg == FINITE && 
+
+    if (this->m_Opt->m_Diff.diffReg == FINITE &&
         (this->m_Opt->m_RegNorm.type == H1 || this->m_Opt->m_RegNorm.type == H1SN)) {
       ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
       ierr = this->m_Regularization->SetDifferentiation(this->m_DifferentiationFD); CHKERRQ(ierr);
     }
     ierr = this->m_Regularization->EvaluateGradient(this->m_WorkVecField1, this->m_VelocityField); CHKERRQ(ierr);
-    if (this->m_Opt->m_Diff.diffReg == FINITE && 
+    if (this->m_Opt->m_Diff.diffReg == FINITE &&
         (this->m_Opt->m_RegNorm.type == H1 || this->m_Opt->m_RegNorm.type == H1SN)) {
       ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
       ierr = this->m_Regularization->SetDifferentiation(this->m_Differentiation); CHKERRQ(ierr);
     }
-    
+
     ierr = this->m_WorkVecField1->DebugInfo("reg grad", __LINE__, __FILE__); CHKERRQ(ierr);
     if (this->m_Opt->m_ReadWriteFlags.iterates) {
         std::stringstream ss;
@@ -985,12 +984,12 @@ PetscErrorCode CLAIRE::EvaluateL2Gradient(Vec g) {
 #ifdef REG_HAS_CUDA
         ver = "gpu-";
 #endif
-        
+
         // parse extension
         ext = this->m_Opt->m_FileNames.extension;
         // log objective values
         iter = this->m_Opt->GetCounter(ITERATIONS);
-        
+
         ss  << ver << "reg-grad-field-i=" << std::setw(3) << std::setfill('0') << iter << ext;
         ierr = this->m_ReadWrite->Write(this->m_WorkVecField1, ss.str()); CHKERRQ(ierr);
         ss.str(std::string()); ss.clear();
@@ -998,10 +997,10 @@ PetscErrorCode CLAIRE::EvaluateL2Gradient(Vec g) {
         ierr = this->m_ReadWrite->Write(this->m_WorkVecField2, ss.str()); CHKERRQ(ierr);
         ss.str(std::string()); ss.clear();
     }
-    
+
     // \vect{g}_v = \beta_v \D{A}[\vect{v}] + \D{K}[\vect{b}]
     ierr = this->m_WorkVecField1->AXPY(1.0, this->m_WorkVecField2); CHKERRQ(ierr);
-    
+
     ierr = this->m_WorkVecField1->DebugInfo("gradient    ", __LINE__, __FILE__); CHKERRQ(ierr);
     if (this->m_Opt->m_ReadWriteFlags.iterates) {
         std::stringstream ss;
@@ -1011,17 +1010,17 @@ PetscErrorCode CLAIRE::EvaluateL2Gradient(Vec g) {
 #ifdef REG_HAS_CUDA
         ver = "gpu-";
 #endif
-        
+
         // parse extension
         ext = this->m_Opt->m_FileNames.extension;
         // log objective values
         iter = this->m_Opt->GetCounter(ITERATIONS);
-        
+
         ss  << ver << "grad-field-i=" << std::setw(3) << std::setfill('0') << iter << ext;
         ierr = this->m_ReadWrite->Write(this->m_WorkVecField1, ss.str()); CHKERRQ(ierr);
         ss.str(std::string()); ss.clear();
     }
-    
+
     // copy
     if (g != NULL) {
       ierr = this->m_WorkVecField1->GetComponents(g); CHKERRQ(ierr);
@@ -1074,12 +1073,12 @@ PetscErrorCode CLAIRE::HessianMatVec(Vec Hvtilde, Vec vtilde, bool scale) {
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
-    
+
 
     if (this->m_Opt->m_Verbosity > 2) {
         ierr = DbgMsg2("computing hessian matvec"); CHKERRQ(ierr);
     }
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
       if(this->m_StateVariable) this->m_StateVariable->DebugInfo("state       ",__LINE__,__FILE__);
       else DbgMsg3("state            : nullptr");
@@ -1102,23 +1101,31 @@ PetscErrorCode CLAIRE::HessianMatVec(Vec Hvtilde, Vec vtilde, bool scale) {
     ZeitGeist_define(EVAL_HESS);
     ZeitGeist_tick(EVAL_HESS);
     ierr = this->m_Opt->StartTimer(HMVEXEC); CHKERRQ(ierr);
-    
+
     /*{
     VecField *g_vec = new VecField(m_Opt, vtilde);
-    
+
     TwoLevelFFT op(this->m_Opt);
     op.Restrict(this->m_WorkVecField1, g_vec);
     op.Prolong(g_vec, this->m_WorkVecField1);
-        
+
     delete g_vec;
     }*/
-    
+
     /*VecCopy(vtilde, Hvtilde);
     hd = this->m_Opt->GetLebesgueMeasure();
     VecScale(Hvtilde, hd);*/
 
     // switch between hessian operators
     switch (this->m_Opt->m_KrylovMethod.matvectype) {
+        case IDENTITY:
+        {
+            ierr = VecCopy(vtilde, Hvtilde); CHKERRQ(ierr);
+            scale = true;
+            //hd = this->m_Opt->GetLebesgueMeasure();
+            //ierr = VecScale(Hvtilde, hd); CHKERRQ(ierr);
+            break;
+        }
         case DEFAULTMATVEC:
         {
             // apply hessian H to \tilde{v}
@@ -1153,14 +1160,14 @@ PetscErrorCode CLAIRE::HessianMatVec(Vec Hvtilde, Vec vtilde, bool scale) {
             break;
         }
     }
-    
+
     /*{
     VecField *g_vec = new VecField(m_Opt, Hvtilde);
-    
+
     TwoLevelFFT op(this->m_Opt);
     op.Restrict(this->m_WorkVecField1, g_vec);
     op.Prolong(g_vec, this->m_WorkVecField1);
-        
+
     delete g_vec;
     }*/
 
@@ -1170,6 +1177,15 @@ PetscErrorCode CLAIRE::HessianMatVec(Vec Hvtilde, Vec vtilde, bool scale) {
         if (scale == false) {
             hd = this->m_Opt->GetLebesgueMeasure();
             ierr = VecScale(Hvtilde, 1/hd); CHKERRQ(ierr);
+        }
+
+        if (this->m_Opt->m_Verbosity > 2) {
+            ScalarType value;
+            std::stringstream ss;
+            ierr = VecNorm(Hvtilde, NORM_2, &value); CHKERRQ(ierr);
+            ss << "||Hv||_2 = " << std::scientific << value;
+            ierr = DbgMsg2(ss.str()); CHKERRQ(ierr);
+            ss.clear(); ss.str(std::string());
         }
 
 //        gamma = this->m_Opt->m_KrylovMethod.hessshift;
@@ -1194,21 +1210,21 @@ PetscErrorCode CLAIRE::HessianMatVec(Vec Hvtilde, Vec vtilde, bool scale) {
  * @brief applies inverse of H(v=0) (used as preconditioner for our problem)
  * This is a PCG solver solving the H0x = r system and prolonging and restricting it.
  *******************************************************************/
-PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool first, bool twolevel, Preprocessing* preproc) {
+PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, bool first, bool twolevel) {
     PetscErrorCode ierr = 0;
     H0PrecondKernel kernel;
     const ScalarType *ptr = nullptr;
     DifferentiationSM* diff;
-    
+
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
-    
+
     ZeitGeist_define(PC_H0);
     ZeitGeist_tick(PC_H0);
 
     ierr = Assert(this->m_StateVariable != NULL, "null pointer"); CHKERRQ(ierr);
-    ierr = Assert(gradM != NULL, "null pointer"); CHKERRQ(ierr);
+    ierr = Assert(this->m_Opt->m_RegFlags.runinversion, "H0 precond only available for inversion runs"); CHKERRQ(ierr);
 
     ierr = AllocateOnce(this->m_WorkVecField1, this->m_Opt); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkVecField2, this->m_Opt); CHKERRQ(ierr);
@@ -1217,10 +1233,7 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool f
     ierr = AllocateOnce(this->m_WorkScaField1, this->m_Opt, this->m_WorkVecField4->m_X1); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkScaField2, this->m_Opt, this->m_WorkVecField4->m_X2); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkScaField3, this->m_Opt, this->m_WorkVecField4->m_X3); CHKERRQ(ierr);
-    //ierr = AllocateOnce(this->m_WorkScaField4, this->m_Opt); CHKERRQ(ierr);
-    
-    //ScalarType beta = sqrt(this->m_Opt->m_RegNorm.beta[0]);
-    
+
     VecField *vecR, *vecP, *vecM, *vecX, *vecV;
     vecR = this->m_WorkVecField3;
     vecP = this->m_WorkVecField2;
@@ -1228,141 +1241,100 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool f
     vecV = this->m_WorkVecField4;
     vecX = nullptr;
     //vecX = this->m_WorkVecField1;
-    
+
     ierr = VecCopy(x, precx); CHKERRQ(ierr);
     ierr = AllocateOnce(vecX, this->m_Opt, precx); CHKERRQ(ierr);
-    
-    //FILE *handle = fopen("inreg_res.txt", "a");
-    //ScalarType norm;
-    
-    //int nit =  this->m_Opt->GetCounter(ITERATIONS) - 1;
-    //int kit = this->m_Opt->GetCounter(HESSMATVEC);
-    
-    //vecX->Norm2(norm);
-    
-    //fprintf(handle, "%i,%i,%e", nit, kit, sqrt(norm));
-    
+
     ScalarType beta, betav, betaw;
-    
+
     beta = this->m_Opt->m_RegNorm.beta[0];
     betav = this->m_Opt->m_RegNorm.beta[0];
     betaw = this->m_Opt->m_RegNorm.beta[2];
     if (this->m_Opt->m_RegNorm.beta[3] > 0 && this->m_Opt->m_RegNorm.beta[3] > beta) {
       beta = this->m_Opt->m_RegNorm.beta[3];
     }
-    
-#if 0
-     ierr = this->m_Differentiation->InvRegLapOp(vecX, vecX, false, betav); CHKERRQ(ierr);
-     
-     /*TwoLevelFFT op(this->m_Opt);
-     op.Restrict(vecR, vecX);
-     op.Prolong(vecX, vecR);*/
-     
-     
-     {
-     ScalarType *ptr[3];
-     
-     ScalarType n2, n3, n4;
-     
-     kernel.nl = this->m_Opt->m_Domain.nl;
-     vecX->GetArraysRead(kernel.pGmt);
-     kernel.Norm(n3);
-     MPI_Allreduce(MPI_IN_PLACE, &n3, 1, MPIU_REAL, MPI_SUM, PETSC_COMM_WORLD);
-     
-     vecX->RestoreArrays();
-     
-     vecX->GetArraysReadWrite(ptr);
-     
-     ComplexType *cptr;
-     
-     cptr = this->m_Opt->m_FFT.fft->m_WorkSpace;
-     
-     vecM->SetValue(-100000);
-     
-     this->m_Opt->m_FFT.fft->m_WorkVecField = vecM;
-     
-     this->m_Opt->m_FFT.fft->FFT_R2C(ptr[0], cptr);
-     this->m_Opt->m_FFT.fft->Scale(cptr, 1./static_cast<ScalarType>(this->m_Opt->m_Domain.ng));
-     this->m_Opt->m_FFT.fft->Norm(norm, cptr);
-     //this->m_Opt->m_FFT.fft->LowPassFilter(cptr, 0.5);
-     this->m_Opt->m_FFT.fft->FFT_C2R(cptr, ptr[0]);
-     
-     this->m_Opt->m_FFT.fft->FFT_R2C(ptr[1], cptr);
-     //this->m_Opt->m_FFT.fft->LowPassFilter(cptr, 0.5);
-     this->m_Opt->m_FFT.fft->Scale(cptr, 1./static_cast<ScalarType>(this->m_Opt->m_Domain.ng));
-     this->m_Opt->m_FFT.fft->FFT_C2R(cptr, ptr[1]);
-     
-     this->m_Opt->m_FFT.fft->FFT_R2C(ptr[2], cptr);
-     //this->m_Opt->m_FFT.fft->LowPassFilter(cptr, 0.5);
-     this->m_Opt->m_FFT.fft->Scale(cptr, 1./static_cast<ScalarType>(this->m_Opt->m_Domain.ng));
-     this->m_Opt->m_FFT.fft->FFT_C2R(cptr, ptr[2]);
-     
-     vecX->RestoreArrays();
-    
-     kernel.nl = this->m_Opt->m_Domain.nl;
-     vecX->GetArraysRead(kernel.pGmt);
-     kernel.Norm(n2);
-     MPI_Allreduce(MPI_IN_PLACE, &n2, 1, MPIU_REAL, MPI_SUM, PETSC_COMM_WORLD);
-     
-     vecX->RestoreArrays();
-     //vecX->Norm(n2, n3, n4);
-     
-     printf("%e %e %e\n", n3, n2, norm*this->m_Opt->m_Domain.ng);
-    }
 
-#else
-
-    /*ierr = this->m_Differentiation->InvRegLapOp(vecR, vecX, false, betav); CHKERRQ(ierr);
-    
-    ScalarType norm2;
-    vecR->Norm2(norm2);
-    fprintf(handle, ",%e", sqrt(norm2));
-    
-    if (sqrt(norm2/norm) < this->m_Opt->m_KrylovMethod.reltol) {
-      vecX->Copy(vecR);
-    } else {*/
-    
     bool solve_h0 = true;
     bool sym_h0 = true;
-    
-    kernel.beta = 1; //betav;
-    
+
     diff = (DifferentiationSM*)this->m_Differentiation;
-    
+
     kernel.nl = this->m_Opt->m_Domain.nl;
-    
+
     IntType *nx = this->m_Opt->m_FFT.nx;
-    
-    kernel.diag = beta*((nx[0]-2)*(nx[0]-1) + (nx[1]-2)*(nx[1]-1) + (nx[2]-2)*(nx[2]-1))/12.;
-    
+
     if (this->m_Regularization == NULL) {
         ierr = this->SetupRegularization(); CHKERRQ(ierr);
     }
-    
+
     ScalarType normref, cg_a, cg_b, cg_r, cg_p;
-    
-    if (first) {
-      if (this->m_GradientState) {
-        ierr = gradM->Copy(this->m_GradientState[this->m_Opt->m_Domain.nt]); CHKERRQ(ierr);
-      } else {
-        ierr = this->m_StateVariable->GetArrayRead(ptr, 0, this->m_Opt->m_Domain.nt); CHKERRQ(ierr);
-        if (this->m_Opt->m_Diff.diffPDE == FINITE) {
-          ierr = this->m_DifferentiationFD->Gradient(gradM, ptr); CHKERRQ(ierr);
+
+    IntType nc = this->m_Opt->m_Domain.nc;
+    IntType nt = this->m_Opt->m_Domain.nt;
+
+    ScalarType nc_inv = 1./static_cast<ScalarType>(nc);
+
+    VecField** gradM;
+    { // Allocate Memory
+      IntType nl, ng;
+      if (twolevel || !this->m_GradientState) {
+        if (twolevel) {
+          ng = this->m_Opt->m_FFT_coarse.nx[0]*this->m_Opt->m_FFT_coarse.nx[1]*this->m_Opt->m_FFT_coarse.nx[2];
+          nl = this->m_Opt->m_FFT_coarse.isize[0]*this->m_Opt->m_FFT_coarse.isize[1]*this->m_Opt->m_FFT_coarse.isize[2];
         } else {
-          ierr = this->m_Differentiation->Gradient(gradM, ptr); CHKERRQ(ierr);
+          ng = this->m_Opt->m_Domain.ng;
+          nl = this->m_Opt->m_Domain.nl;
         }
-        ierr = this->m_StateVariable->RestoreArray();
-      }
-      
-      if (twolevel) {
-        TwoLevelFFT twolevel_op(this->m_Opt);
-        ierr = twolevel_op.Restrict(gradM, gradM); CHKERRQ(ierr);
-        /*TwoLevelFinite twolevel_op(this->m_Opt);
-        ierr = vecM->Copy(gradM);
-        ierr = twolevel_op.Restrict(gradM, vecM); CHKERRQ(ierr);*/
+        if (!this->m_GradientStateH0) {
+          ierr = AllocateArrayOnce(this->m_GradientStateH0, nc); CHKERRQ(ierr);
+          for (int i=0;i<nc;++i) {
+            this->m_GradientStateH0[i] = nullptr;
+            ierr = AllocateOnce(this->m_GradientStateH0[i], this->m_Opt, nl, ng); CHKERRQ(ierr);
+          }
+        }
+        gradM = this->m_GradientStateH0;
+        if (first) {
+          if (twolevel) {
+            TwoLevelFFT twolevel_op(this->m_Opt);
+            for (IntType k=0;k<nc;++k) {
+              if (this->m_Opt->m_KrylovMethod.h0init == INITM1) {
+                ierr = this->m_StateVariable->GetArrayRead(ptr, k, nt); CHKERRQ(ierr);
+              } else {
+                ierr = this->m_StateVariable->GetArrayRead(ptr, k, 0); CHKERRQ(ierr);
+              }
+              if (this->m_Opt->m_Diff.diffPDE == FINITE) {
+                ierr = this->m_DifferentiationFD->Gradient(vecM, ptr); CHKERRQ(ierr);
+              } else {
+                ierr = this->m_Differentiation->Gradient(vecM, ptr); CHKERRQ(ierr);
+              }
+              ierr = this->m_StateVariable->RestoreArray();
+              ierr = twolevel_op.Restrict(gradM[k], vecM); CHKERRQ(ierr);
+            }
+          } else {
+            for (IntType k=0;k<nc;++k) {
+              if (this->m_Opt->m_KrylovMethod.h0init == INITM1) {
+                ierr = this->m_StateVariable->GetArrayRead(ptr, k, nt); CHKERRQ(ierr);
+              } else {
+                ierr = this->m_StateVariable->GetArrayRead(ptr, k, 0); CHKERRQ(ierr);
+              }
+              if (this->m_Opt->m_Diff.diffPDE == FINITE) {
+                ierr = this->m_DifferentiationFD->Gradient(gradM[k], ptr); CHKERRQ(ierr);
+              } else {
+                ierr = this->m_Differentiation->Gradient(gradM[k], ptr); CHKERRQ(ierr);
+              }
+              ierr = this->m_StateVariable->RestoreArray();
+            }
+          }
+        }
+      } else {
+        if (this->m_Opt->m_KrylovMethod.h0init == INITM1) {
+          gradM = &this->m_GradientState[nt*nc];
+        } else {
+          gradM = &this->m_GradientState[0];
+        }
       }
     }
-    
+
     if (!twolevel) {
       ScalarType norm, norm2;
       ierr = vecX->Norm2(norm); CHKERRQ(ierr);
@@ -1382,46 +1354,44 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool f
           ss << "KSP res: " << sqrt(norm);
           ierr = DbgMsgCall(ss.str()); CHKERRQ(ierr);
       }
-      
-      TwoLevelRegFFT twolevel_op(this->m_Opt, betav, this->m_Opt->m_KrylovMethod.reltol, sym_h0);      
-      //TwoLevelFinite twolevel_op(this->m_Opt);      
+
+      //TwoLevelRegFFT twolevel_op(this->m_Opt, betav, this->m_Opt->m_KrylovMethod.reltol, sym_h0);
+      TwoLevelRegFFT twolevel_op(this->m_Opt, betav, 0, sym_h0);
+      //TwoLevelFinite twolevel_op(this->m_Opt);
       this->m_Opt->m_FFT.fft->m_WorkVecField = vecM;
-      
+
       ierr = twolevel_op.Restrict(vecR, vecX); CHKERRQ(ierr);
-      
+
       solve_h0 = twolevel_op.restricted;
       //solve_h0 = true; //twolevel_op.restricted;
-      
+
       if (!solve_h0) {
         ierr = twolevel_op.Prolong(vecX, vecR); CHKERRQ(ierr);
         ZeitGeist_define(PC_H0_INVREG);
         ZeitGeist_add(PC_H0_INVREG,1);
       }
-      
+
       //ierr = this->m_Differentiation->InvRegLapOp(vecR, vecR, false, betav); CHKERRQ(ierr);
     }
-    
+
     if (solve_h0) {
-    
-    if (!twolevel) {
-      ierr = gradM->GetArraysRead(kernel.pGmt); CHKERRQ(ierr);
-    } else {
-      ierr = gradM->GetArraysRead(kernel.pGmt); CHKERRQ(ierr);
+
+    if (twolevel) {
       ierr = diff->SetFFT(&this->m_Opt->m_FFT_coarse); CHKERRQ(ierr);
       kernel.nl = this->m_Opt->m_FFT_coarse.isize[0]*this->m_Opt->m_FFT_coarse.isize[1]*this->m_Opt->m_FFT_coarse.isize[2];
     }
-    
+
     ierr = vecX->Copy(vecR); CHKERRQ(ierr);
     //ierr = vecX->SetValue(0);
-    
+
     IntType innerloop = this->m_Opt->m_KrylovMethod.pcmaxit;
-    
+
     ScalarType cg_eps;
-    
+
     cg_eps = this->m_Opt->m_KrylovMethod.pctolint[0]*this->m_Opt->m_KrylovMethod.reltol;
-    
+
     ierr = this->m_WorkScaField1->GetArrayWrite(kernel.pWS); CHKERRQ(ierr);
-    
+
     normref = 1.;
     int rval;
 
@@ -1431,20 +1401,25 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool f
       } else {
         vecV = vecX;
       }
-      
-      ierr = vecV->GetArraysReadWrite(kernel.pVhat); CHKERRQ(ierr);
-      ierr = vecM->GetArraysReadWrite(kernel.pM); CHKERRQ(ierr);
-      ierr = kernel.gMgMT(); CHKERRQ(ierr);
-      ierr = vecM->RestoreArrays(); CHKERRQ(ierr);
-      ierr = vecV->RestoreArrays(); CHKERRQ(ierr);
-      
-      if (!sym_h0) {
+
+      for (IntType k=0; k<nc; ++k) {
+        ierr = gradM[k]->GetArraysRead(kernel.pGmt); CHKERRQ(ierr);
+        ierr = vecV->GetArraysReadWrite(kernel.pVhat); CHKERRQ(ierr);
+        ierr = vecM->GetArraysReadWrite(kernel.pM); CHKERRQ(ierr);
+        ierr = kernel.gMgMT(nc_inv,k!=0); CHKERRQ(ierr);
+        ierr = vecM->RestoreArrays(); CHKERRQ(ierr);
+        ierr = vecV->RestoreArrays(); CHKERRQ(ierr);
+        ierr = gradM[k]->RestoreArrays(); CHKERRQ(ierr);
+      }
+
+      /*if (!sym_h0) {
         ierr = diff->InvRegLerayOp(vecM, vecM, betav, betaw, beta); CHKERRQ(ierr);
       } else {
         ierr = diff->LerayOperator(vecM, vecM, betav, betaw); CHKERRQ(ierr);
         ierr = diff->InvRegLapOp(vecM, vecM, true, beta); CHKERRQ(ierr);
-      }
-      
+      }*/
+      ierr = diff->InvRegLerayOp(vecM, vecM, betav, betaw, beta, sym_h0); CHKERRQ(ierr);
+
       ierr = vecX->GetArraysReadWrite(kernel.pVhat); CHKERRQ(ierr);
       ierr = vecM->GetArraysReadWrite(kernel.pM); CHKERRQ(ierr);
       ierr = vecR->GetArraysReadWrite(kernel.pRes); CHKERRQ(ierr);
@@ -1454,12 +1429,12 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool f
       ierr = vecM->RestoreArrays(); CHKERRQ(ierr);
       ierr = vecR->RestoreArrays(); CHKERRQ(ierr);
       ierr = vecP->RestoreArrays(); CHKERRQ(ierr);
-      
+
       rval = MPI_Allreduce(MPI_IN_PLACE, &cg_r, 1, MPIU_REAL, MPI_SUM, PETSC_COMM_WORLD);
       ierr = Assert(rval == MPI_SUCCESS, "mpi error"); CHKERRQ(ierr);
-  
+
       normref = sqrt(cg_r);
-      
+
       if (this->m_Opt->m_Verbosity > 2) {
         std::stringstream ss;
         ss << "PC res: " << sqrt(cg_r);
@@ -1473,29 +1448,34 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool f
         } else {
           vecV = vecP;
         }
-        
-        ierr = vecV->GetArraysReadWrite(kernel.pVhat); CHKERRQ(ierr);
-        ierr = vecM->GetArraysReadWrite(kernel.pM); CHKERRQ(ierr);
-        ierr = kernel.gMgMT(); CHKERRQ(ierr);
-        ierr = vecM->RestoreArrays(); CHKERRQ(ierr);
-        ierr = vecV->RestoreArrays(); CHKERRQ(ierr);
-        
-        if (!sym_h0) {
+
+        for (IntType k=0; k<nc; ++k) {
+          ierr = gradM[k]->GetArraysRead(kernel.pGmt); CHKERRQ(ierr);
+          ierr = vecV->GetArraysReadWrite(kernel.pVhat); CHKERRQ(ierr);
+          ierr = vecM->GetArraysReadWrite(kernel.pM); CHKERRQ(ierr);
+          ierr = kernel.gMgMT(nc_inv,k!=0); CHKERRQ(ierr);
+          ierr = vecM->RestoreArrays(); CHKERRQ(ierr);
+          ierr = vecV->RestoreArrays(); CHKERRQ(ierr);
+          ierr = gradM[k]->RestoreArrays(); CHKERRQ(ierr);
+        }
+
+        /*if (!sym_h0) {
           ierr = diff->InvRegLerayOp(vecM, vecM, betav, betaw, beta); CHKERRQ(ierr);
         } else {
           ierr = diff->LerayOperator(vecM, vecM, betav, betaw); CHKERRQ(ierr);
           ierr = diff->InvRegLapOp(vecM, vecM, true, beta); CHKERRQ(ierr);
-        }
-        
+        }*/
+        ierr = diff->InvRegLerayOp(vecM, vecM, betav, betaw, beta, sym_h0); CHKERRQ(ierr);
+
         ierr = vecM->GetArraysReadWrite(kernel.pM); CHKERRQ(ierr);
         ierr = vecP->GetArraysReadWrite(kernel.pP); CHKERRQ(ierr);
         ierr = kernel.pTAp(cg_p);
         ierr = vecM->RestoreArrays(); CHKERRQ(ierr);
         ierr = vecP->RestoreArrays(); CHKERRQ(ierr);
-        
+
         rval = MPI_Allreduce(MPI_IN_PLACE, &cg_p, 1, MPIU_REAL, MPI_SUM, PETSC_COMM_WORLD);
         ierr = Assert(rval == MPI_SUCCESS, "mpi error"); CHKERRQ(ierr);
-        
+
         cg_a = cg_r/cg_p;
         ierr = vecX->GetArraysReadWrite(kernel.pVhat); CHKERRQ(ierr);
         ierr = vecM->GetArraysReadWrite(kernel.pM); CHKERRQ(ierr);
@@ -1506,10 +1486,10 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool f
         ierr = vecM->RestoreArrays(); CHKERRQ(ierr);
         ierr = vecR->RestoreArrays(); CHKERRQ(ierr);
         ierr = vecP->RestoreArrays(); CHKERRQ(ierr);
-        
+
         rval = MPI_Allreduce(MPI_IN_PLACE, &cg_a, 1, MPIU_REAL, MPI_SUM, PETSC_COMM_WORLD);
         ierr = Assert(rval == MPI_SUCCESS, "mpi error"); CHKERRQ(ierr);
-        
+
         if (sqrt(cg_a) < cg_eps*normref) {
           cg_r = cg_a;
           ++i;
@@ -1522,18 +1502,18 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool f
         ierr = kernel.CGp(cg_b);
         ierr = vecR->RestoreArrays(); CHKERRQ(ierr);
         ierr = vecP->RestoreArrays(); CHKERRQ(ierr);
-        
+
         rval = MPI_Allreduce(MPI_IN_PLACE, &cg_b, 1, MPIU_REAL, MPI_SUM, PETSC_COMM_WORLD);
         ierr = Assert(rval == MPI_SUCCESS, "mpi error"); CHKERRQ(ierr);
       }
-      
+
       if (this->m_Opt->m_Verbosity > 2)  {
         std::stringstream ss;
         ss << "PC " << (twolevel?"coarse: ": "fine: ") << i;
         ss << " ,kernel size: " << kernel.nl;
         ierr = DbgMsgCall(ss.str()); CHKERRQ(ierr);
       }
-      
+
       if (twolevel) {
         ZeitGeist_define(PC_H0_coarse);
         ZeitGeist_add(PC_H0_coarse, i);
@@ -1541,28 +1521,24 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool f
         ZeitGeist_define(PC_H0_fine);
         ZeitGeist_add(PC_H0_fine,i);
       }
-      
+
       if (twolevel) {
         ierr = diff->SetFFT(&this->m_Opt->m_FFT); CHKERRQ(ierr);
-        
+
         TwoLevelRegFFT twolevel_op(this->m_Opt, betav);
         twolevel_op.restricted = true;
         ierr = twolevel_op.Prolong(vecX, vecX);
-        
+
         /*TwoLevelFinite twolevel_op(this->m_Opt);
         ierr = vecR->Copy(vecX); CHKERRQ(ierr);
         ierr = twolevel_op.Prolong(vecX, vecR);*/
-              
-        ierr = gradM->RestoreArrays(); CHKERRQ(ierr);
-        
+
         kernel.nl = this->m_Opt->m_Domain.nl;
-        
+
         cg_eps = this->m_Opt->m_KrylovMethod.pctolint[2];
-      } else {
-        ierr = gradM->RestoreArrays(); CHKERRQ(ierr);
       }
     }
-    
+
     if (this->m_Opt->m_Verbosity > 2) {
       std::stringstream ss;
       ss << "PC res: " << sqrt(cg_r) << ", " << sqrt(cg_r)/normref;
@@ -1576,27 +1552,26 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, VecField* gradM, bool f
         ss << "KSP res: " << sqrt(norm);
         ierr = DbgMsgCall(ss.str()); CHKERRQ(ierr);
     }
-    
+
     ierr = this->m_WorkScaField1->RestoreArray(); CHKERRQ(ierr);
-    
+
     }
   //}
-#endif
-    
+
     if (sym_h0) {
       ierr = diff->InvRegLapOp(vecX, vecX, true, betav); CHKERRQ(ierr);
     }
 
     //vecX->Norm2(norm);
-    
+
     //fprintf(handle, ",%e\n", sqrt(norm));
     //fclose(handle);
-        
+
     //ierr = this->m_WorkVecField1->GetComponents(precx); CHKERRQ(ierr);
     ierr = Free(vecX); CHKERRQ(ierr);
-    
+
     ZeitGeist_tock(PC_H0);
-  
+
     this->m_Opt->Exit(__func__);
 
     PetscFunctionReturn(ierr);
@@ -1610,21 +1585,21 @@ PetscErrorCode CLAIRE::H0HessMatVec(Vec Hvtilde, Vec vtilde) {
     H0PrecondKernel kernel;
     ScalarType hd;
     const ScalarType *ptr = nullptr;
-    
+
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
 
     ierr = Assert(this->m_StateVariable != NULL, "null pointer"); CHKERRQ(ierr);
-  
+
     ierr = AllocateOnce(this->m_IncVelocityField, this->m_Opt); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkVecField1, this->m_Opt); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkVecField2, this->m_Opt); CHKERRQ(ierr);
-    
+
     hd  = this->m_Opt->GetLebesgueMeasure();
-        
+
     kernel.nl = this->m_Opt->m_Domain.nl;
-    
+
     if (this->m_GradientState) {
       ierr = this->m_GradientState[0]->GetArraysRead(kernel.pGmt); CHKERRQ(ierr);
     } else {
@@ -1633,38 +1608,38 @@ PetscErrorCode CLAIRE::H0HessMatVec(Vec Hvtilde, Vec vtilde) {
       ierr = this->m_StateVariable->RestoreArray();
       ierr = this->m_WorkVecField1->GetArraysRead(kernel.pGmt); CHKERRQ(ierr);
     }
-    
+
     // parse input
     if (vtilde != NULL) {
         ierr = this->m_IncVelocityField->SetVector(vtilde); CHKERRQ(ierr);
     }
-    
+
     ierr = this->m_IncVelocityField->GetArraysReadWrite(kernel.pVhat); CHKERRQ(ierr);
     ierr = this->m_WorkVecField2->GetArraysReadWrite(kernel.pM); CHKERRQ(ierr);
     ierr = kernel.gMgMT(); CHKERRQ(ierr);
     ierr = this->m_WorkVecField2->RestoreArrays(); CHKERRQ(ierr);
     ierr = this->m_IncVelocityField->RestoreArrays(); CHKERRQ(ierr);
-    
+
     if (this->m_GradientState) {
       ierr = this->m_GradientState[0]->RestoreArrays(); CHKERRQ(ierr);
     } else {
       ierr = this->m_WorkVecField1->RestoreArrays(); CHKERRQ(ierr);
     }
-    
+
     // apply K[\tilde{b}]
     ierr = this->ApplyProjection(); CHKERRQ(ierr);
     // scale result by hd
     ierr = this->m_WorkVecField2->Scale(hd); CHKERRQ(ierr);
-        
+
     // apply 2nd variation of regularization model to
     // incremental control variable: \beta*\D{A}[\vect{\tilde{v}}]
     ierr = this->m_Regularization->HessianMatVec(this->m_WorkVecField1, this->m_IncVelocityField); CHKERRQ(ierr);
-    
+
     // \D{H}\vect{\tilde{v}} = \beta*\D{A}[\vect{\tilde{v}}] + \D{K}[\vect{\tilde{b}}]
     // we use the same container for the bodyforce and the incremental body force to
     // save some memory
     ierr = this->m_WorkVecField1->AXPY(1.0, this->m_WorkVecField2); CHKERRQ(ierr);
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
       if(this->m_WorkVecField1) this->m_WorkVecField1->DebugInfo("hessian     ",__LINE__,__FILE__);
       else DbgMsg3("hessian          : nullptr");
@@ -1674,7 +1649,7 @@ PetscErrorCode CLAIRE::H0HessMatVec(Vec Hvtilde, Vec vtilde) {
     if (Hvtilde != NULL) {
         ierr = this->m_WorkVecField1->GetComponents(Hvtilde); CHKERRQ(ierr);
     }
-    
+
     ierr = this->m_VelocityField->DebugInfo("velocity", __LINE__, __FILE__); CHKERRQ(ierr);
     ierr = this->m_IncVelocityField->DebugInfo("inc velocity", __LINE__, __FILE__); CHKERRQ(ierr);
 
@@ -1689,22 +1664,22 @@ PetscErrorCode CLAIRE::H0HessMatVec(Vec Hvtilde, Vec vtilde) {
 PetscErrorCode CLAIRE::HessMatVec(Vec Hvtilde, Vec vtilde) {
     PetscErrorCode ierr = 0;
     PetscFunctionBegin;
-    
+
     if (this->m_Opt->m_Verbosity > 2) {
         ierr = DbgMsg2("regular hessian matvec"); CHKERRQ(ierr);
     }
 
     this->m_Opt->Enter(__func__);
-    
+
     VecField* Hv = nullptr;
-    
+
     if (Hvtilde != NULL) {
       ierr = AllocateOnce(Hv, this->m_Opt, Hvtilde); CHKERRQ(ierr);
     } else {
       ierr = AllocateOnce(this->m_WorkVecField1, this->m_Opt); CHKERRQ(ierr);
       Hv = this->m_WorkVecField1;
     }
-    
+
 
     // allocate container for incremental velocity field
     //ierr = AllocateOnce(this->m_IncVelocityField, this->m_Opt); CHKERRQ(ierr);
@@ -1713,17 +1688,23 @@ PetscErrorCode CLAIRE::HessMatVec(Vec Hvtilde, Vec vtilde) {
     if (this->m_Regularization == NULL) {
         ierr = this->SetupRegularization(); CHKERRQ(ierr);
     }
-    
+
     // parse input
     //if (vtilde != NULL) {
     //    ierr = Free(this->m_IncVelocityField); CHKERRQ(ierr);
     //    ierr = AllocateOnce(this->m_IncVelocityField, this->m_Opt, vtilde); CHKERRQ(ierr);
     //} else {
-      ierr = AllocateOnce(this->m_IncVelocityField, this->m_Opt); CHKERRQ(ierr);
+    VecField *IncVel = nullptr, *tmp = nullptr;
+
     if (vtilde != NULL) {
-      ierr = this->m_IncVelocityField->SetVector(vtilde); CHKERRQ(ierr);
+      ierr = AllocateOnce(IncVel, this->m_Opt, vtilde); CHKERRQ(ierr);
+      tmp = this->m_IncVelocityField;
+      this->m_IncVelocityField = IncVel;
+      //ierr = this->m_IncVelocityField->SetComponents(vtilde); CHKERRQ(ierr);
+    } else {
+      ierr = AllocateOnce(this->m_IncVelocityField, this->m_Opt); CHKERRQ(ierr);
     }
-    
+
     // compute \tilde{m}(x,t)
     ierr = this->SolveIncStateEquation(); CHKERRQ(ierr);
 
@@ -1736,25 +1717,25 @@ PetscErrorCode CLAIRE::HessMatVec(Vec Hvtilde, Vec vtilde) {
     // apply 2nd variation of regularization model to
     // incremental control variable: \beta*\D{A}[\vect{\tilde{v}}]
     //ierr = this->m_Regularization->HessianMatVec(Hv, this->m_IncVelocityField); CHKERRQ(ierr);
-    
-    /*if (this->m_Opt->m_Diff.diffReg == FINITE && 
+
+    /*if (this->m_Opt->m_Diff.diffReg == FINITE &&
         (this->m_Opt->m_RegNorm.type == H1 || this->m_Opt->m_RegNorm.type == H1SN)) {
       ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
       ierr = this->m_Regularization->SetDifferentiation(this->m_DifferentiationFD); CHKERRQ(ierr);
     }*/
     ierr = this->m_Regularization->HessianMatVec(Hv, this->m_IncVelocityField); CHKERRQ(ierr);
-    /*if (this->m_Opt->m_Diff.diffReg == FINITE && 
+    /*if (this->m_Opt->m_Diff.diffReg == FINITE &&
         (this->m_Opt->m_RegNorm.type == H1 || this->m_Opt->m_RegNorm.type == H1SN)) {
       ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
       ierr = this->m_Regularization->SetDifferentiation(this->m_Differentiation); CHKERRQ(ierr);
     }*/
-    
+
 
     // \D{H}\vect{\tilde{v}} = \beta*\D{A}[\vect{\tilde{v}}] + \D{K}[\vect{\tilde{b}}]
     // we use the same container for the bodyforce and the incremental body force to
     // save some memory
     ierr = Hv->AXPY(1.0, this->m_WorkVecField2); CHKERRQ(ierr);
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
       if(Hv) Hv->DebugInfo("hessian     ",__LINE__,__FILE__);
       else DbgMsg3("hessian          : nullptr");
@@ -1765,9 +1746,14 @@ PetscErrorCode CLAIRE::HessMatVec(Vec Hvtilde, Vec vtilde) {
         Free(Hv);
         //ierr = this->m_WorkVecField1->GetComponents(Hvtilde); CHKERRQ(ierr);
     }
-    
+
     ierr = this->m_VelocityField->DebugInfo("velocity", __LINE__, __FILE__); CHKERRQ(ierr);
     ierr = this->m_IncVelocityField->DebugInfo("inc velocity", __LINE__, __FILE__); CHKERRQ(ierr);
+
+    if (vtilde != NULL) {
+        Free(IncVel);
+        this->m_IncVelocityField = tmp;
+    }
 
     this->m_Opt->Exit(__func__);
 
@@ -1786,7 +1772,7 @@ PetscErrorCode CLAIRE::PrecondHessMatVec(Vec Hvtilde, Vec vtilde) {
     PetscErrorCode ierr = 0;
     ScalarType hd;
     PetscFunctionBegin;
-    
+
     if (this->m_Opt->m_Verbosity > 2) {
         ierr = DbgMsg2("preconditioned hessian matvec"); CHKERRQ(ierr);
     }
@@ -1843,7 +1829,7 @@ PetscErrorCode CLAIRE::PrecondHessMatVecSym(Vec Hvtilde, Vec vtilde) {
     PetscErrorCode ierr = 0;
     ScalarType hd;
     PetscFunctionBegin;
-    
+
     if (this->m_Opt->m_Verbosity > 2) {
         ierr = DbgMsg2("symmetric preconditioned hessian matvec"); CHKERRQ(ierr);
     }
@@ -1867,21 +1853,21 @@ PetscErrorCode CLAIRE::PrecondHessMatVecSym(Vec Hvtilde, Vec vtilde) {
     VecField *v = nullptr;
     ierr = AllocateOnce(hv, this->m_Opt, Hvtilde); CHKERRQ(ierr);
     ierr = AllocateOnce(v, this->m_Opt, vtilde); CHKERRQ(ierr);
-    
+
     /*TwoLevelFinite op(this->m_Opt);
     op.Restrict(this->m_WorkVecField1, hv);
     op.Prolong(hv, this->m_WorkVecField1);*/
-    
+
     // apply inverse of 2nd variation of regularization model to
     // incremental body force: (\beta\D{A})^{-1/2}\D{K}[\vect{\tilde{b}}](\beta\D{A})^{-1/2}
-  
+
     // apply (\beta\D{A})^{-1/2} to incremental velocity field
     ierr = this->m_Regularization->ApplyInverse(this->m_IncVelocityField, v, true); CHKERRQ(ierr);
-    
-    
+
+
     /*{
       VecField *g_vec = this->m_IncVelocityField;
-    
+
       TwoLevelFFT op(this->m_Opt);
       op.Restrict(this->m_WorkVecField1, g_vec);
       op.Prolong(g_vec, this->m_WorkVecField1);
@@ -1904,10 +1890,10 @@ PetscErrorCode CLAIRE::PrecondHessMatVecSym(Vec Hvtilde, Vec vtilde) {
     hd = this->m_Opt->GetLebesgueMeasure();
     //ierr = hv->Scale(hd); CHKERRQ(ierr);
     ierr = hv->AXPY(hd, v); CHKERRQ(ierr);
-    
+
     /*{
       VecField *g_vec = hv;
-    
+
       TwoLevelFFT op(this->m_Opt);
       op.Restrict(this->m_WorkVecField1, g_vec);
       op.Prolong(g_vec, this->m_WorkVecField1);
@@ -1916,10 +1902,10 @@ PetscErrorCode CLAIRE::PrecondHessMatVecSym(Vec Hvtilde, Vec vtilde) {
     //TwoLevelFFT op(this->m_Opt);
     /*op.Restrict(this->m_WorkVecField1, hv);
     op.Prolong(hv, this->m_WorkVecField1);*/
-    
+
     ierr = Free(hv); CHKERRQ(ierr);
     ierr = Free(v); CHKERRQ(ierr);
-    
+
     // pass to output
     /*if (Hvtilde != NULL) {
         ierr = this->m_WorkVecField5->GetComponents(Hvtilde); CHKERRQ(ierr);
@@ -1932,7 +1918,7 @@ PetscErrorCode CLAIRE::PrecondHessMatVecSym(Vec Hvtilde, Vec vtilde) {
 PetscErrorCode CLAIRE::SymTwoLevelHessMatVec(Vec Hvtilde, Vec vtilde) {
     PetscErrorCode ierr = 0;
     PetscFunctionBegin;
-    
+
     if (this->m_Opt->m_Verbosity > 2) {
         ierr = DbgMsg2("symmetric preconditioned two-level hessian matvec"); CHKERRQ(ierr);
     }
@@ -1955,37 +1941,39 @@ PetscErrorCode CLAIRE::SymTwoLevelHessMatVec(Vec Hvtilde, Vec vtilde) {
     /*if (this->m_Opt->m_RegNorm.beta[3] > 0 && this->m_Opt->m_RegNorm.beta[3] > beta) {
           beta = this->m_Opt->m_RegNorm.beta[3];
     }*/
-    
+
     TwoLevelRegFFT op(this->m_Opt, beta, 0, true);
     //TwoLevelFinite op(this->m_Opt);
-    
+
     op.Restrict(this->m_CoarseReg->m_WorkVecField5, v);
 
     //this->m_CoarseRegOpt->m_RegNorm.beta[0] = beta;
     //this->m_CoarseReg->m_Regularization->ApplyInverse(this->m_CoarseReg->m_WorkVecField5,this->m_CoarseReg->m_WorkVecField5, true);
-    
+
     if (beta <= 0.1) {
-    
+
     VecField p(this->m_CoarseRegOpt);
     VecField r(this->m_CoarseRegOpt);
     VecField x(this->m_CoarseRegOpt);
     VecField m(this->m_CoarseRegOpt);
     VecField *b = this->m_CoarseReg->m_WorkVecField5;
-    
+
     x.SetValue(0);
-    
+
     ScalarType rTr, pTAp, rel;
-    
+
     r.Copy(b);
     p.Copy(&r);
-    
+
     VecDot(r.m_X, r.m_X, &rTr);
-        
+
     rel=sqrt(rTr)*this->m_Opt->m_KrylovMethod.reltol*this->m_Opt->m_KrylovMethod.pctolint[0];
-    
+
     this->m_CoarseRegOpt->m_KrylovMethod.matvectype = PRECONDMATVECSYM;
-    
+
+    int iter = 0;
     for (int k=0;k<this->m_Opt->m_KrylovMethod.pcmaxit;++k) {
+      iter++;
       this->m_CoarseReg->HessianMatVec(m.m_X, p.m_X, false);
       VecDot(p.m_X, m.m_X, &pTAp);
       ScalarType cgalpha = rTr/pTAp;
@@ -2002,34 +1990,37 @@ PetscErrorCode CLAIRE::SymTwoLevelHessMatVec(Vec Hvtilde, Vec vtilde) {
       p.AXPY(1., &r);
       rTr = rTr2;
     }
-    
+
+    ZeitGeist_define(PC_SYMMG_coarse);
+    ZeitGeist_add(PC_SYMMG_coarse, iter);
+
     //this->m_CoarseReg->m_Regularization->ApplyInverse(&x,&x, true);
-    
+
     op.Prolong(hv, &x);
     } else {
       op.Prolong(hv, this->m_CoarseReg->m_WorkVecField5);
     }
     this->m_Regularization->ApplyInverse(hv, hv, true);
-    
+
    /* //this->m_CoarseReg->m_Regularization->ApplyInverse(this->m_CoarseReg->m_IncVelocityField, this->m_CoarseReg->m_WorkVecField5, true);
-    
+
     this->m_CoarseReg->SolveIncStateEquation();
     this->m_CoarseReg->SolveIncAdjointEquation();
-    
+
     this->m_CoarseReg->m_Regularization->ApplyInverse(this->m_CoarseReg->m_WorkVecField1, this->m_CoarseReg->m_WorkVecField2, true);
-    
+
     //ScalarType hd = this->m_CoarseRegOpt->GetLebesgueMeasure();
     //this->m_CoarseReg->m_WorkVecField1->Scale(this->m_Opt->GetLebesgueMeasure()/hd);
-    
+
     hd = this->m_CoarseRegOpt->GetLebesgueMeasure();
     ierr = this->m_CoarseReg->m_WorkVecField1->AXPY(hd, this->m_CoarseReg->m_WorkVecField5); CHKERRQ(ierr);
-    
-    op.Prolong(hv, this->m_CoarseReg->m_WorkVecField1);  
+
+    op.Prolong(hv, this->m_CoarseReg->m_WorkVecField1);
     */
-    
+
     ierr = Free(hv); CHKERRQ(ierr);
     ierr = Free(v); CHKERRQ(ierr);
-    
+
     // pass to output
     /*if (Hvtilde != NULL) {
         ierr = this->m_WorkVecField5->GetComponents(Hvtilde); CHKERRQ(ierr);
@@ -2117,7 +2108,7 @@ PetscErrorCode CLAIRE::StoreStateVariable() {
     std::string ext;
 
     PetscFunctionBegin;
-    
+
     ierr = DebugGPUNotImplemented(); CHKERRQ(ierr);
 
     this->m_Opt->Enter(__func__);
@@ -2182,15 +2173,15 @@ PetscErrorCode CLAIRE::SolveStateEquation() {
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
-    
+
     ZeitGeist_define(PDE_STATE);
     ZeitGeist_tick(PDE_STATE);
-    
+
     DebugGPUStartEvent(__FUNCTION__);
 
     ierr = Assert(this->m_VelocityField != NULL, "null pointer"); CHKERRQ(ierr);
     ierr = Assert(this->m_TemplateImage != NULL, "null pointer"); CHKERRQ(ierr);
-    
+
     if (this->m_TransportProblem == nullptr) {
       ierr = this->SetupTransportProblem(); CHKERRQ(ierr);
       //ierr = this->m_TransportProblem->SetDifferentiation(Differentiation::Type::Spectral); CHKERRQ(ierr);
@@ -2218,14 +2209,14 @@ PetscErrorCode CLAIRE::SolveStateEquation() {
 
     // set initial condition m_0 = m_T
     ierr = this->SetInitialState(this->m_TemplateImage->m_X); CHKERRQ(ierr);
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
       if(this->m_StateVariable) this->m_StateVariable->DebugInfo("state       ",__LINE__,__FILE__);
       else DbgMsg3("state            : nullptr");
       if(this->m_TemplateImage) this->m_TemplateImage->DebugInfo("template    ",__LINE__,__FILE__);
       else DbgMsg3("template         : nullptr");
     }
-    
+
     if (this->m_Opt->m_Mem.savestategrad) {
       if (!this->m_GradientState) {
         ierr = AllocateArrayOnce(this->m_GradientState, nc*(this->m_Opt->m_RegFlags.runinversion?nt+1:1)); CHKERRQ(ierr);
@@ -2251,7 +2242,7 @@ PetscErrorCode CLAIRE::SolveStateEquation() {
     ierr = this->m_TransportProblem->SetGradientXState(this->m_GradientXState); CHKERRQ(ierr);
 
     ierr = this->m_Opt->StartTimer(PDEEXEC); CHKERRQ(ierr);
-    
+
     ierr = this->m_TransportProblem->SolveForwardProblem(); CHKERRQ(ierr);
     ierr = this->m_Opt->StopTimer(PDEEXEC); CHKERRQ(ierr);
 
@@ -2269,7 +2260,7 @@ PetscErrorCode CLAIRE::SolveStateEquation() {
             << nvx1 << "," << nvx2 << "," << nvx3 <<")";
         ierr = DbgMsg2(ss.str()); CHKERRQ(ierr);
         ss.str(std::string()); ss.clear();
-        
+
         ierr = VecMax(this->m_VelocityField->m_X1, NULL, &maxval); CHKERRQ(ierr);
         ierr = VecMin(this->m_VelocityField->m_X1, NULL, &minval); CHKERRQ(ierr);
         ss  << "velocity min/max: [" << std::scientific
@@ -2294,7 +2285,7 @@ PetscErrorCode CLAIRE::SolveStateEquation() {
     if (this->m_Opt->m_ReadWriteFlags.timeseries) {
         ierr = this->StoreStateVariable(); CHKERRQ(ierr);
     }
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
       if(this->m_StateVariable) this->m_StateVariable->DebugInfo("state       ",__LINE__,__FILE__);
       else DbgMsg3("state            : nullptr");
@@ -2302,11 +2293,11 @@ PetscErrorCode CLAIRE::SolveStateEquation() {
 
     // increment counter
     this->m_Opt->IncrementCounter(PDESOLVE);
-    
+
     DebugGPUStopEvent();
-    
+
     ZeitGeist_tock(PDE_STATE);
-    
+
     this->m_Opt->Exit(__func__);
 
     PetscFunctionReturn(ierr);
@@ -2329,7 +2320,7 @@ PetscErrorCode CLAIRE::SolveAdjointEquation() {
     this->m_Opt->Enter(__func__);
     ZeitGeist_define(PDE_ADJOINT);
     ZeitGeist_tick(PDE_ADJOINT);
-    
+
     DebugGPUStartEvent(__FUNCTION__);
 
     ierr = Assert(this->m_StateVariable != NULL, "null pointer"); CHKERRQ(ierr);
@@ -2352,7 +2343,7 @@ PetscErrorCode CLAIRE::SolveAdjointEquation() {
     }
 
     ierr = AllocateOnce(this->m_AdjointVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
-    
+
     if (this->m_DistanceMeasure == NULL) {
         ierr = this->SetupDistanceMeasure(); CHKERRQ(ierr);
     }
@@ -2361,7 +2352,7 @@ PetscErrorCode CLAIRE::SolveAdjointEquation() {
     ierr = this->m_DistanceMeasure->SetAdjointVariable(this->m_AdjointVariable); CHKERRQ(ierr);
     ierr = this->m_DistanceMeasure->SetFinalConditionAE(); CHKERRQ(ierr);
     ierr = this->m_Opt->StartTimer(PDEEXEC); CHKERRQ(ierr);
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
       if(this->m_StateVariable) this->m_StateVariable->DebugInfo("state       ",__LINE__,__FILE__);
       else DbgMsg3("state            : nullptr");
@@ -2372,7 +2363,7 @@ PetscErrorCode CLAIRE::SolveAdjointEquation() {
       if(this->m_TemplateImage) this->m_TemplateImage->DebugInfo("template    ",__LINE__,__FILE__);
       else DbgMsg3("template         : nullptr");
     }
-    
+
     if (this->m_TransportProblem == nullptr) {
       ierr = this->SetupTransportProblem(); CHKERRQ(ierr);
     }
@@ -2382,15 +2373,15 @@ PetscErrorCode CLAIRE::SolveAdjointEquation() {
     ierr = this->m_TransportProblem->SetAdjointVariable(this->m_AdjointVariable); CHKERRQ(ierr);
 
     ierr = this->m_TransportProblem->SolveAdjointProblem(); CHKERRQ(ierr);
-    
+
     ierr = this->m_WorkVecField2->DebugInfo("post adj grad", __LINE__, __FILE__); CHKERRQ(ierr);
-        
+
     // apply projection
     ierr = this->ApplyProjection(); CHKERRQ(ierr);
-    
+
     // scale result by hd
     ierr = this->m_WorkVecField2->Scale(hd); CHKERRQ(ierr);
-    
+
     if (this->m_Opt->m_Verbosity > 3) {
       if(this->m_AdjointVariable) this->m_AdjointVariable->DebugInfo("adjoint     ",__LINE__,__FILE__);
       else DbgMsg3("adjoint          : nullptr");
@@ -2400,7 +2391,7 @@ PetscErrorCode CLAIRE::SolveAdjointEquation() {
 
     // increment counter
     this->m_Opt->IncrementCounter(PDESOLVE);
-        
+
     DebugGPUStopEvent();
     ZeitGeist_tock(PDE_ADJOINT);
 
@@ -2526,10 +2517,10 @@ PetscErrorCode CLAIRE::SolveIncStateEquation(void) {
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
-    
+
     ZeitGeist_define(PDE_INCSTATE);
     ZeitGeist_tick(PDE_INCSTATE);
-    
+
     DebugGPUStartEvent(__FUNCTION__);
 
     ierr = Assert(this->m_StateVariable != NULL, "null pointer"); CHKERRQ(ierr);
@@ -2551,36 +2542,40 @@ PetscErrorCode CLAIRE::SolveIncStateEquation(void) {
     }
 
     // allocate variables
-    ierr = AllocateOnce(this->m_IncStateVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
-    
-    
+    ScaField *IncState = this->m_AdjointVariable;
+    if (this->m_Opt->m_OptPara.method == FULLNEWTON) {
+      ierr = AllocateOnce(this->m_IncStateVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
+      IncState = this->m_IncStateVariable;
+    }
+
+
     if (this->m_TransportProblem == nullptr) {
       ierr = this->SetupTransportProblem(); CHKERRQ(ierr);
       ierr = this->m_TransportProblem->SetControlVariable(this->m_VelocityField); CHKERRQ(ierr);
     }
     ierr = this->m_TransportProblem->SetStateVariable(this->m_StateVariable); CHKERRQ(ierr);
-    ierr = this->m_TransportProblem->SetIncStateVariable(this->m_IncStateVariable); CHKERRQ(ierr);
+    ierr = this->m_TransportProblem->SetIncStateVariable(IncState); CHKERRQ(ierr);
     ierr = this->m_TransportProblem->SetIncControlVariable(this->m_IncVelocityField); CHKERRQ(ierr);
 
     // set initial value
-    ierr = this->m_IncStateVariable->Set(0.0); CHKERRQ(ierr);
+    ierr = IncState->Set(0.0); CHKERRQ(ierr);
 
     // start timer
     ierr = this->m_Opt->StartTimer(PDEEXEC); CHKERRQ(ierr);
 
     ierr = this->m_TransportProblem->SolveIncForwardProblem(); CHKERRQ(ierr);
-    
+
     if (this->m_Opt->m_Verbosity > 2) {
         ScalarType maxval, minval;
-        ierr = VecMax(*this->m_IncStateVariable, NULL, &maxval); CHKERRQ(ierr);
-        ierr = VecMin(*this->m_IncStateVariable, NULL, &minval); CHKERRQ(ierr);
+        ierr = VecMax(*IncState, NULL, &maxval); CHKERRQ(ierr);
+        ierr = VecMin(*IncState, NULL, &minval); CHKERRQ(ierr);
         ss << "incremental state variable: [" << std::scientific << minval << "," << maxval << "]";
         ierr = DbgMsg2(ss.str()); CHKERRQ(ierr);
         ss.str(std::string()); ss.clear();
     }
 
-    ScalarType mtilde_norm;
-    ierr = VecNorm(this->m_IncStateVariable->m_X, NORM_2, &mtilde_norm);
+    //ScalarType mtilde_norm;
+    //ierr = VecNorm(IncState->m_X, NORM_2, &mtilde_norm);
     //PetscPrintf(PETSC_COMM_WORLD, "mtilde norm = %0.4e\n", mtilde_norm);
 
 
@@ -2591,7 +2586,7 @@ PetscErrorCode CLAIRE::SolveIncStateEquation(void) {
     this->m_Opt->IncrementCounter(PDESOLVE);
 
     DebugGPUStopEvent();
-    
+
     ZeitGeist_tock(PDE_INCSTATE);
 
     this->m_Opt->Exit(__func__);
@@ -2614,12 +2609,12 @@ PetscErrorCode CLAIRE::SolveIncAdjointEquation(void) {
     std::stringstream ss;
 
     PetscFunctionBegin;
-    
+
     this->m_Opt->Enter(__func__);
-    
+
     ZeitGeist_define(PDE_INCADJOINT);
     ZeitGeist_tick(PDE_INCADJOINT);
-    
+
     DebugGPUStartEvent(__FUNCTION__);
 
     ierr = Assert(this->m_VelocityField != NULL, "null pointer"); CHKERRQ(ierr);
@@ -2643,33 +2638,42 @@ PetscErrorCode CLAIRE::SolveIncAdjointEquation(void) {
     ierr = this->m_Opt->StartTimer(PDEEXEC); CHKERRQ(ierr);
 
     // allocate state and adjoint variables
-    ierr = AllocateOnce(this->m_IncAdjointVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
-    
+    //ierr = AllocateOnce(this->m_IncAdjointVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
+
     if (this->m_DistanceMeasure == NULL) {
         ierr = this->SetupDistanceMeasure(); CHKERRQ(ierr);
     }
+
+    ScaField *IncAdj = this->m_AdjointVariable;
+    ScaField *IncState = this->m_AdjointVariable;
+    if (this->m_Opt->m_OptPara.method == FULLNEWTON) {
+      ierr = AllocateOnce(this->m_IncAdjointVariable, this->m_Opt, true, this->m_Opt->m_OptPara.method == FULLNEWTON); CHKERRQ(ierr);
+      IncAdj = this->m_IncAdjointVariable;
+      IncState = this->m_IncStateVariable;
+    }
+
     //ierr = this->m_DistanceMeasure->SetReferenceImage(this->m_ReferenceImage); CHKERRQ(ierr);
     //ierr = this->m_DistanceMeasure->SetStateVariable(this->m_StateVariable); CHKERRQ(ierr);
-    ierr = this->m_DistanceMeasure->SetIncStateVariable(this->m_IncStateVariable); CHKERRQ(ierr);
-    ierr = this->m_DistanceMeasure->SetIncAdjointVariable(this->m_IncAdjointVariable); CHKERRQ(ierr);
+    ierr = this->m_DistanceMeasure->SetIncStateVariable(IncState); CHKERRQ(ierr);
+    ierr = this->m_DistanceMeasure->SetIncAdjointVariable(IncAdj); CHKERRQ(ierr);
     ierr = this->m_DistanceMeasure->SetFinalConditionIAE(); CHKERRQ(ierr);
-    
+
     if (this->m_TransportProblem == nullptr) {
       ierr = this->SetupTransportProblem(); CHKERRQ(ierr);
     }
     ierr = this->m_TransportProblem->SetStateVariable(this->m_StateVariable); CHKERRQ(ierr);
     ierr = this->m_TransportProblem->SetControlVariable(this->m_VelocityField); CHKERRQ(ierr);
-    ierr = this->m_TransportProblem->SetIncAdjointVariable(this->m_IncAdjointVariable); CHKERRQ(ierr);
+    ierr = this->m_TransportProblem->SetIncAdjointVariable(IncAdj); CHKERRQ(ierr);
     ierr = this->m_TransportProblem->SolveIncAdjointProblem(); CHKERRQ(ierr);
-    
+
     // apply K[\tilde{b}]
     ierr = this->ApplyProjection(); CHKERRQ(ierr);
     // scale result by hd
     ierr = this->m_WorkVecField2->Scale(hd); CHKERRQ(ierr);
     if (this->m_Opt->m_Verbosity > 2) {
         ScalarType maxval, minval;
-        ierr = VecMax(*this->m_IncAdjointVariable, NULL, &maxval); CHKERRQ(ierr);
-        ierr = VecMin(*this->m_IncAdjointVariable, NULL, &minval); CHKERRQ(ierr);
+        ierr = VecMax(*IncAdj, NULL, &maxval); CHKERRQ(ierr);
+        ierr = VecMin(*IncAdj, NULL, &minval); CHKERRQ(ierr);
         ss << "incremental adjoint variable: [" << std::scientific << minval << "," << maxval << "]";
         ierr = DbgMsg2(ss.str()); CHKERRQ(ierr);
         ss.str(std::string()); ss.clear();
@@ -2681,7 +2685,7 @@ PetscErrorCode CLAIRE::SolveIncAdjointEquation(void) {
     this->m_Opt->IncrementCounter(PDESOLVE);
 
     DebugGPUStopEvent();
-    
+
     ZeitGeist_tock(PDE_INCADJOINT);
     this->m_Opt->Exit(__func__);
 
@@ -2759,7 +2763,7 @@ PetscErrorCode CLAIRE::FinalizeIteration(Vec v) {
 
         iter = this->m_Opt->GetCounter(ITERATIONS);
         ierr = Assert(iter >= 0, "problem in counter"); CHKERRQ(ierr);
-        
+
         std::string ver = "cpu-";
 #ifdef REG_HAS_CUDA
         ver = "gpu-";
@@ -2778,7 +2782,7 @@ PetscErrorCode CLAIRE::FinalizeIteration(Vec v) {
         ss  << ver << "deformed-template-image-i=" << std::setw(3) << std::setfill('0') << iter << ext;
         ierr = this->m_ReadWrite->Write(*this->m_WorkScaFieldMC, ss.str(), nc > 1); CHKERRQ(ierr);
         ss.str(std::string()); ss.clear();
-        
+
         // copy memory for m_1
         ierr = VecGetArray(*this->m_WorkScaFieldMC, &p_m1); CHKERRQ(ierr);
         ierr = VecGetArray(*this->m_AdjointVariable, &p_m); CHKERRQ(ierr);
@@ -2953,7 +2957,7 @@ PetscErrorCode CLAIRE::Finalize(VecField* v) {
                 p_dr[i] = PetscAbs(p_mt[i] - p_mr[i]);
             }
             ierr = VecRestoreArray(*this->m_WorkScaFieldMC, &p_dr); CHKERRQ(ierr);
-            ierr = this->m_ReadWrite->Write(*this->m_WorkScaFieldMC, "residual-t=0" + ext, nc > 1); CHKERRQ(ierr);
+            ierr = this->m_ReadWrite->Write(*this->m_WorkScaFieldMC, "residual-t0" + ext, nc > 1); CHKERRQ(ierr);
         }
 
         if (this->m_Opt->m_ReadWriteFlags.invresidual) {
@@ -2962,7 +2966,7 @@ PetscErrorCode CLAIRE::Finalize(VecField* v) {
                 p_dr[i] = 1.0 - PetscAbs(p_mt[i] - p_mr[i]);
             }
             ierr = VecRestoreArray(*this->m_WorkScaFieldMC, &p_dr); CHKERRQ(ierr);
-            ierr = this->m_ReadWrite->Write(*this->m_WorkScaFieldMC, "inv-residual-t=0" + ext, nc > 1); CHKERRQ(ierr);
+            ierr = this->m_ReadWrite->Write(*this->m_WorkScaFieldMC, "inv-residual-t0" + ext, nc > 1); CHKERRQ(ierr);
         }
         ierr = VecRestoreArray(*this->m_TemplateImage, &p_mt); CHKERRQ(ierr);
 
@@ -2975,7 +2979,7 @@ PetscErrorCode CLAIRE::Finalize(VecField* v) {
             }
             ierr = VecRestoreArray(*this->m_WorkScaFieldMC, &p_dr); CHKERRQ(ierr);
 //            ierr = ShowValues(this->m_WorkScaFieldMC, nc); CHKERRQ(ierr);
-            ierr = this->m_ReadWrite->Write(*this->m_WorkScaFieldMC, "residual-t=1" + ext, nc > 1); CHKERRQ(ierr);
+            ierr = this->m_ReadWrite->Write(*this->m_WorkScaFieldMC, "residual-t1" + ext, nc > 1); CHKERRQ(ierr);
         }
         if (this->m_Opt->m_ReadWriteFlags.invresidual) {
             ierr = VecGetArray(*this->m_WorkScaFieldMC, &p_dr); CHKERRQ(ierr);
@@ -2985,7 +2989,7 @@ PetscErrorCode CLAIRE::Finalize(VecField* v) {
             ierr = VecRestoreArray(*this->m_WorkScaFieldMC, &p_dr); CHKERRQ(ierr);
 
 //            ierr = ShowValues(this->m_WorkScaFieldMC, nc); CHKERRQ(ierr);
-            ierr = this->m_ReadWrite->Write(*this->m_WorkScaFieldMC, "inv-residual-t=1" + ext, nc > 1); CHKERRQ(ierr);
+            ierr = this->m_ReadWrite->Write(*this->m_WorkScaFieldMC, "inv-residual-t1" + ext, nc > 1); CHKERRQ(ierr);
         }
         ierr = VecRestoreArray(*this->m_StateVariable, &p_m); CHKERRQ(ierr);
 

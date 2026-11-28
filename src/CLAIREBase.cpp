@@ -22,7 +22,9 @@
 
 #include "CLAIREBase.hpp"
 #include "TwoLevel.hpp"
+#ifdef REG_HAS_NIFTI
 #include "nifti1_io.h"
+#endif
 
 namespace reg {
 
@@ -99,6 +101,7 @@ PetscErrorCode CLAIREBase::Initialize() {
     
     this->m_GradientState = nullptr;
     this->m_GradientXState = nullptr;
+    this->m_GradientStateH0 = nullptr;
 
     // objects
     this->m_ReadWrite = NULL;               ///< read / write object
@@ -291,6 +294,11 @@ PetscErrorCode CLAIREBase::ClearMemory() {
         Free(this->m_GradientXState[i]);
     }
     FreeArray(this->m_GradientXState);
+    if (this->m_GradientStateH0) {
+      for (int i=0;i<this->m_Opt->m_Domain.nc;++i)
+        Free(this->m_GradientStateH0[i]);
+    }
+    FreeArray(this->m_GradientStateH0);
     
     Free(this->m_WorkScaField1);
     Free(this->m_WorkScaField2);
@@ -763,11 +771,13 @@ PetscErrorCode CLAIREBase::IsVelocityZero() {
     this->m_VelocityIsZero = false;
     ierr = Assert(this->m_VelocityField != NULL, "null pointer"); CHKERRQ(ierr);
 
-    ierr = VecNorm(this->m_VelocityField->m_X1, NORM_INFINITY, &normv1); CHKERRQ(ierr);
+    this->m_VelocityField->IsZero(this->m_VelocityIsZero);
+
+    /*ierr = VecNorm(this->m_VelocityField->m_X1, NORM_INFINITY, &normv1); CHKERRQ(ierr);
     ierr = VecNorm(this->m_VelocityField->m_X2, NORM_INFINITY, &normv2); CHKERRQ(ierr);
     ierr = VecNorm(this->m_VelocityField->m_X3, NORM_INFINITY, &normv3); CHKERRQ(ierr);
 
-    this->m_VelocityIsZero = (normv1 == 0.0) && (normv2 == 0.0) && (normv3 == 0.0);
+    this->m_VelocityIsZero = (normv1 == 0.0) && (normv2 == 0.0) && (normv3 == 0.0);*/
 
     if (this->m_Opt->m_Verbosity > 2) {
         if (this->m_VelocityIsZero) {
@@ -859,6 +869,16 @@ PetscErrorCode CLAIREBase::SetupDistanceMeasure() {
         }
         ierr = this->m_DistanceMeasure->SetObjectiveFunctionalWeights();
     }
+    
+    ierr = AllocateOnce(this->m_WorkVecField4, this->m_Opt); CHKERRQ(ierr);
+    ierr = AllocateOnce(this->m_WorkScaField1, this->m_Opt, this->m_WorkVecField4->m_X1); CHKERRQ(ierr);
+    ierr = AllocateOnce(this->m_WorkScaField2, this->m_Opt, this->m_WorkVecField4->m_X2); CHKERRQ(ierr);
+    ierr = AllocateOnce(this->m_WorkScaField3, this->m_Opt, this->m_WorkVecField4->m_X3); CHKERRQ(ierr);
+
+    // set state variable
+    ierr = this->m_DistanceMeasure->SetStateVariable(this->m_StateVariable); CHKERRQ(ierr);
+    ierr = this->m_DistanceMeasure->SetWorkScaField(this->m_WorkScaField1, 1); CHKERRQ(ierr);
+    ierr = this->m_DistanceMeasure->SetWorkScaField(this->m_WorkScaField2, 2); CHKERRQ(ierr);
 
     // Setup scale for distance measure
     // TODO: Do we need to rescale this for the 2level preconditioner? 
@@ -1066,9 +1086,17 @@ PetscErrorCode CLAIREBase::SetupDeformationField() {
 
     ierr = AllocateOnce(this->m_DeformationFields, this->m_Opt); CHKERRQ(ierr);
     
-    ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
-    if (this->m_Differentiation != NULL) {
-      this->m_DeformationFields->SetDifferentiation(this->m_Differentiation);
+    switch (this->m_Opt->m_Diff.diffPDE) {
+        case SPECTRAL:
+          ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
+          ierr = this->m_DeformationFields->SetDifferentiation(this->m_Differentiation); CHKERRQ(ierr);
+          break;
+        case FINITE:
+          ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
+          ierr = this->m_DeformationFields->SetDifferentiation(this->m_DifferentiationFD); CHKERRQ(ierr);
+          break;
+        default:
+          ierr = reg::ThrowError("differentiation scheme for transport problem not defined"); CHKERRQ(ierr);
     }
     
     ierr = AllocateOnce(this->m_WorkVecField1, this->m_Opt); CHKERRQ(ierr);
@@ -1826,8 +1854,10 @@ PetscErrorCode CLAIREBase::ComputeCFLCondition() {
     ierr = VecAXPY(*this->m_WorkScaField1, 1.0/hx[2], this->m_WorkVecField1->m_X3);
     ierr = VecMax(*this->m_WorkScaField1, NULL, &vmaxscaled); CHKERRQ(ierr);
 
-    // if we have a zero velocity field, we do not have to worry
+    // if we have a zero velocity field, we do not have to worry (cfl number 0; it used to be
+    // printed uninitialized in that case)
     ntcfl = nt;
+    cflnum = 0.0;
     if (vmaxscaled != 0.0) {
         cflnum  = this->m_Opt->m_PDESolver.cflnumber;
         // compute min number of time steps
@@ -1870,12 +1900,17 @@ PetscErrorCode CLAIREBase::ComputeCFLCondition() {
 PetscErrorCode CLAIREBase::CheckBounds(Vec v, bool& boundreached) {
     PetscErrorCode ierr = 0;
     ScalarType detdgradmin, detdgradmax, bound;
-    bool minboundreached, maxboundreached;
+    bool minboundreached, maxboundreached, write2file;
     std::stringstream ss;
+    int rank;
+    std::ofstream outputcsvfile;
+    std::string filename;
 
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
+
+    write2file = true;
 
     ierr = AllocateOnce(this->m_VelocityField, this->m_Opt); CHKERRQ(ierr);
 
@@ -1891,6 +1926,17 @@ PetscErrorCode CLAIREBase::CheckBounds(Vec v, bool& boundreached) {
     detdgradmin = this->m_Opt->m_Monitor.detdgradmin;
     detdgradmax = this->m_Opt->m_Monitor.detdgradmax;
     bound       = this->m_Opt->m_Monitor.detdgradbound;
+
+    if (write2file) {
+      MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+      filename = this->m_Opt->m_FileNames.xfolder + "/beta_search_jacobian.csv";
+      if (rank==0)  {
+        outputcsvfile.open(filename, std::ios::app);
+        outputcsvfile << this->m_Opt->m_RegNorm.beta[0] << "," << this->m_Opt->m_RegNorm.beta[2] << "," << detdgradmin << "," << detdgradmax << std::endl;
+        outputcsvfile.close();
+      }
+    }
+
 
     // check if jmin < bound and 1/jmax < bound
     minboundreached = detdgradmin     <= bound;
@@ -1924,7 +1970,152 @@ PetscErrorCode CLAIREBase::CheckBounds(Vec v, bool& boundreached) {
 }
 
 
+PetscErrorCode CLAIREBase::ComputeHighFrequencySpectrum(Vec v, bool write2file) {
+    PetscErrorCode ierr = 0;
+    ScalarType spectrum[3]; 
+    const ScalarType *ptr[3];
+    ComplexType *cptr = nullptr;
+    IntType f_min[3], f_max[3];
+    int rank;
+    std::ofstream outputcsvfile;
+    std::string filename;
+    std::stringstream ss;
 
+    PetscFunctionBegin;
+
+    this->m_Opt->Enter(__func__);
+
+    ierr = AllocateOnce(this->m_VelocityField, this->m_Opt); CHKERRQ(ierr);
+
+    // parse input velocity field
+    ierr = this->m_VelocityField->SetComponents(v); CHKERRQ(ierr);
+
+    ierr = this->m_VelocityField->GetArraysRead(ptr); CHKERRQ(ierr);
+    
+    // spectral working area
+    cptr = this->m_Opt->m_FFT.fft->m_WorkSpace;  
+
+    // work vector for reduction
+    ierr = AllocateOnce(this->m_WorkVecField1, this->m_Opt); CHKERRQ(ierr);
+    //this->m_Opt->m_FFT.fft->m_WorkVecField = this->m_WorkVecField1;
+    
+    ScalarType *pWS[3];
+    this->m_WorkVecField1->GetArraysWrite(pWS);
+    
+    for (IntType i=0; i<3; ++i) {
+
+      f_min[i] = (0.9*this->m_Opt->m_Domain.nx[i]/2) + 1;
+      f_max[i] = this->m_Opt->m_Domain.nx[i]/2;
+      ierr = this->m_Opt->m_FFT.fft->FFT_R2C(ptr[i], cptr); CHKERRQ(ierr);
+      ierr = this->m_Opt->m_FFT.fft->Spectrum(spectrum[i], cptr, f_min, f_max, pWS[0]); CHKERRQ(ierr);
+    }
+  
+    this->m_WorkVecField1->RestoreArrays();
+    ierr = this->m_VelocityField->RestoreArrays(); CHKERRQ(ierr);
+    
+    if (this->m_Opt->m_Verbosity > 1) {
+      ss << std::scientific
+      << "Power spectrum of velocity field = (" << spectrum[0] << "," << spectrum[1] << "," << spectrum[2] << ")";
+      ierr = DbgMsg1(ss.str()); CHKERRQ(ierr);
+      ss.str(std::string()); ss.clear();
+    }
+    
+    if (write2file) {
+      MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+      filename = this->m_Opt->m_FileNames.xfolder + "/velocity_spectrum_analysis.csv";
+      if (rank==0) {
+        outputcsvfile.open(filename, std::ios::app);
+        outputcsvfile << this->m_Opt->m_RegNorm.beta[0] << "," << this->m_Opt->m_RegNorm.beta[2] << "," << spectrum[0] << "," << spectrum[1] << "," << spectrum[2] << std::endl;
+        outputcsvfile.close();
+      }
+    }
+    
+    PetscFunctionReturn(ierr);
+}
+
+
+PetscErrorCode CLAIREBase::ComputeHighFrequencySpectrum(VecField  *v) {
+    PetscErrorCode ierr = 0;
+    ScalarType spectrum[3]; 
+    const ScalarType *ptr[3];
+    ComplexType *cptr = nullptr;
+    IntType f_min[3], f_max[3];
+    std::stringstream ss;
+
+    PetscFunctionBegin;
+
+    this->m_Opt->Enter(__func__);
+
+    ierr = v->GetArraysRead(ptr); CHKERRQ(ierr);
+    
+    // spectral working area
+    cptr = this->m_Opt->m_FFT.fft->m_WorkSpace;  
+
+    // work vector for reduction
+    ierr = AllocateOnce(this->m_WorkVecField1, this->m_Opt); CHKERRQ(ierr);
+    //this->m_Opt->m_FFT.fft->m_WorkVecField = this->m_WorkVecField1;
+    
+    ScalarType *pWS[3];
+    this->m_WorkVecField1->GetArraysWrite(pWS);
+    
+    for (IntType i=0; i<3; ++i) {
+
+      f_min[i] = (0.9*this->m_Opt->m_Domain.nx[i]/2) + 1;
+      f_max[i] = this->m_Opt->m_Domain.nx[i]/2;
+      ierr = this->m_Opt->m_FFT.fft->FFT_R2C(ptr[i], cptr); CHKERRQ(ierr);
+      ierr = this->m_Opt->m_FFT.fft->Spectrum(spectrum[i], cptr, f_min, f_max, pWS[0]); CHKERRQ(ierr);
+    }
+    
+    this->m_WorkVecField1->RestoreArrays();
+  
+    ierr = v->RestoreArrays(); CHKERRQ(ierr);
+    
+    if (this->m_Opt->m_Verbosity > 1) {
+      /*
+      ss << "f_x = (" << f_min[0] << "," << f_max[0];
+      ierr = DbgMsg1(ss.str()); CHKERRQ(ierr);
+      ss.str(std::string()); ss.clear();
+
+      ss << "f_y = (" << f_min[1] << "," << f_max[1];
+      ierr = DbgMsg1(ss.str()); CHKERRQ(ierr);
+      ss.str(std::string()); ss.clear();
+
+      ss << "f_z = (" << f_min[2] << "," << f_max[2];
+      ierr = DbgMsg1(ss.str()); CHKERRQ(ierr);
+      ss.str(std::string()); ss.clear();
+      */
+
+      ss << std::scientific
+      << "High frequency spectrum of velocity field = (" << spectrum[0] << "," << spectrum[1] << "," << spectrum[2] << ")";
+      ierr = DbgMsg1(ss.str()); CHKERRQ(ierr);
+      ss.str(std::string()); ss.clear();
+    }
+    
+    PetscFunctionReturn(ierr);
+}
+
+/********************************************************************
+ * @brief compute determinant of deformation gradient
+ *******************************************************************/
+PetscErrorCode CLAIREBase::ComputeDetDefGrad(VecField* v) {
+    PetscErrorCode ierr = 0;
+
+    PetscFunctionBegin;
+
+    this->m_Opt->Enter(__func__);
+    
+    ierr = AllocateOnce(this->m_VelocityField, this->m_Opt); CHKERRQ(ierr);
+
+    // parse input velocity field
+    ierr = this->m_VelocityField->Copy(v); CHKERRQ(ierr);
+
+    // compute determinant of deformation gradient
+    ierr = this->ComputeDetDefGrad(); CHKERRQ(ierr);
+
+    this->m_Opt->Exit(__func__);
+
+    PetscFunctionReturn(ierr);
+}
 
 /********************************************************************
  * @brief compute determinant of deformation gradient

@@ -1,25 +1,5 @@
 # CLAIRE: Installation and Requirements
 
-Go back to [README.md](../README.md).
-
-## Content
-
-* [Installation Overview](#installation)
-	* [One Shot](#oneshot)
-	* [Step by Step](#stepbystep)
-* [Detailed Installation Guide](#verboseinstall)
-	* [Requirements](#requirements)
-	* [Dependencies](#dependencies)
-		* Required Dependencies and Compatibility
-		* Step 1: Downloading and Installing Dependencies
-		* Step 2: Setting Environment Variables
-	* [Building CLAIRE](#buildclaire)
-	* [Executing CLAIRE](#execclaire)
-* [Additional Info for Dependencies](#depsinf)
-* [CLAIRE on Specific Systems](#clairesys)
-* [Troubleshooting and Known Issues](#faq)
-
-
 ## Installation Overview (Quick Guide)<a name="installation"></a>
 
 In this section, we provide a minimal installation guide. We provide a make environment to download and install the dependencies using generic settings that have worked on most of our systems. If this brief installation guide does not work for you, please consult the [detailed installation guide](#verboseinstall) below.
@@ -30,12 +10,14 @@ To use the default settings to build dependencies and CLAIRE itself do the follo
 
 ```bash
 cd deps
-make
+make GPU_VERSION=80
 source env_source.sh
 cd ..
-make -j
-./bin/claire -synthetic 0
+make -j 8 GPU_VERSION=80
+./bin/claire --synthetic 0
 ```
+
+Set `GPU_VERSION` to the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S, or 90 for H100 and H200 (see [NVIDIA's list](https://developer.nvidia.com/cuda-gpus)). If you leave it out, PETSc's configure detects the GPU itself and therefore has to run on a node with a GPU. On clusters that use Slurm, start the binaries with `srun` (see [Executing CLAIRE](#execclaire)).
 
 The enviroment variables need to be sourced every time you log out of your computer or start a new bash (`source env_source.sh`). As an alternative, you can add the content of `env_source.sh` (for example) to your `.bashrc` or `.bash_profile`.
 
@@ -49,10 +31,10 @@ To install the dependencies (the PETSc and NIFTI libraries) go to the top level 
 
 ```bash
 cd deps
-make
+make GPU_VERSION=80
 ```
 
-This makefile downloads and compiles the dependencies for CLAIRE. To add these dependencies to your environment type the following into your command line and press return:
+This makefile downloads and compiles the dependencies for CLAIRE (replace 80 by the compute capability of your GPU; see [One Shot](#oneshot)). To add these dependencies to your environment type the following into your command line and press return:
 
 ```bash
 source env_source.sh
@@ -66,7 +48,7 @@ Notice that the enviroment variables need to be sourced every time you log out o
 Assuming that you are in the top level directory of CLAIRE, all you need to do is to type
 
 ```bash
-make -j
+make -j 8 GPU_VERSION=80
 ```
 
 #### Step 3) Executing CLAIRE
@@ -74,7 +56,7 @@ make -j
 If you would like to verify if CLAIRE has been installed correctly run the following command in your command window:
 
 ```bash
-./bin/claire -synthetic 0
+./bin/claire --synthetic 0
 ```
 
 Additional examples for executing CLAIRE are described in [doc/README-RUNME.md](README-RUNME.md).
@@ -86,6 +68,7 @@ In this section we provide a more detailed description of the installation proce
 
 |Test   | Compiler  | MPI            | CUDA | PETSc  | CPU    | GPU   | System       |
 |---    |---------- |-----           |------|------- |---     |---    |---           |
+|11/2026| GCC 12.4  | OpenMPI 4.1.8  | 12.9 | 3.21.0 | x86_64 | GA100 | Rocky Linux 9.6 (Tufts HPC) |
 |b5213fa| GCC 9.3   | OpenMPI 4.0.3  | 11.0 | 3.14.2 | x86_64 | GA102 | Ubuntu 20.04 |
 |6f40316| GCC 9.3   | OpenMPI 4.0.3  | 11.1 | 3.14.2 | x86_64 | GK110 | Ubuntu 20.04 |
 |4967052| GCC 8.4   | OpenMPI 1.10.2 | 10.1 | 3.12.4 | x86_64 | GK110 | Ubuntu 16.04 |
@@ -98,6 +81,7 @@ In this section we provide a more detailed description of the installation proce
 ### Requirements <a name="requirements"></a>
 
 The minimal requirements for compiling CLAIRE on your system are:
+
 * MPI (Open MPI; MVAPICH; Intel MPI; ...; required by [PETSc](https://www.mcs.anl.gov/petsc), and CLAIRE)
 * cmake (see [https://cmake.org](https://cmake.org); required by niftilib)
 * python (see [https://www.python.org](https://www.python.org); required by [PETSc](https://www.mcs.anl.gov/petsc) and the optional pyclaire bindings)
@@ -105,6 +89,11 @@ The minimal requirements for compiling CLAIRE on your system are:
 * CUDA-API
 
 Make sure that the standard *wrappers* for `mpicc`, `mpicxx`, and `nvcc` are available on your system (either by loading the appropriate modules and/or by setting up the appropriate `PATH` and `LD_LIBRARY_PATH` definitions). The compilation has been tested with Open MPI, MVAPICH, and Intel MPI.
+
+Version compatibility:
+
+* The compiler behind `mpicxx` is also the host compiler for `nvcc`, so your CUDA version must support it. For example, CUDA 12.9 supports GCC up to version 14.
+* CUDA 11 and newer require PETSc 3.14 or newer. The dependency makefile builds PETSc 3.21.0 by default, which we have tested with CUDA 12.9 (see the table above).
 
 
 
@@ -125,23 +114,26 @@ We provide functionality to build PETSc, niftilib, and zlip on your system (see 
 
 #### Step 1: Downloading and Installing Dependencies
 
-To download and compile the libraries we provide a `makefile` (see [deps/makefile](../deps/makefile)). Simply run `make` with this script in your command window to download *tarball* files of the libraries identified above.
+To download and compile the libraries we provide a `makefile` (see [deps/makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile)). Simply run `make` with this script in your command window to download *tarball* files of the libraries identified above.
 
 ```bash
 cd deps
 make
 ```
 
-The *compressed* tarball files (i.e, `LIBRARY-NAME.tar.gz`) should remain located in or be added to the [deps](../deps) folder. Make sure that all libraries are downloaded (the progress bar of `wget` should be full). To view the urls for the libraries you can take a look at the [deps/makefile](../deps/makefile). We provide additional information about these libraries [below](#depsinf). This also includes links to versions for these libraries that we have used to compile the GPU version of CLAIRE before.
+The *compressed* tarball files (i.e, `LIBRARY-NAME.tar.gz`) should remain located in or be added to the [deps](https://github.com/andreasmang/claire/tree/gpu/deps) folder. Make sure that all libraries are downloaded (the progress bar of `wget` should be full). To view the urls for the libraries you can take a look at the [deps/makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile). We provide additional information about these libraries [below](#depsinf). This also includes links to versions for these libraries that we have used to compile the GPU version of CLAIRE before.
 
-The [makefile](../deps/makefile) has some optional parameters to configure the build. The parameters can be set by `make PARAMETER=value`. Multiple parameter-value pairs can be passed to the make command. The [makefile](../deps/makefile) to compile the dependencies has the following parameters.
+The [makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile) has some optional parameters to configure the build. The parameters can be set by `make PARAMETER=value`. Multiple parameter-value pairs can be passed to the make command. The [makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile) to compile the dependencies has the following parameters.
 
 | PARAMETER       | Description                                           | Default | Valid Values  |
 | --------------- | ----------------------------------------------------- | ------- | ------        |
-| BUILD_PETSC     | PETSc version to download and compile; empty for none | 3.12.4  | PETSc Version |
+| BUILD_PETSC     | PETSc version to download and compile; `no` for none  | 3.21.0  | PETSc Version |
 | BUILD_NIFTI     | Download and build `niftilib`                         | yes     | yes, no       |
+| BUILD_PNETCDF   | Download and build `pnetcdf` (with netcdf and hdf5)   | no      | yes, no       |
+| GPU_VERSION     | compute capability of the GPU, passed to PETSc as `--with-cuda-arch`; if empty, PETSc detects the GPU (configure must then run on a GPU node) | | e.g. 70, 80, 89, 90 |
+| CUDA_DIR        | CUDA toolkit directory                                | `$CUDA_HOME`, else derived from `nvcc` | directory |
 | WITH_BATCH      | Option to build petsc on a batch system, e.g. slurm   | no      | yes, no       |
-| WITH_CUDA_MPI   | MPI is CUDA-aware                                     | yes     | yes, no       |
+| WITH_CUDA_MPI   | MPI is CUDA-aware; with `no`, `env_source.sh` sets the PETSc runtime option `-use_gpu_aware_mpi 0` (via `PETSC_OPTIONS`) | yes     | yes, no       |
 | CC              | Path to C compiler                                    | mpicc   | file path     |
 | CXX             | Path to CXX compiler                                  | mpicxx  | file path     |
 | NVCC            | Path to CUDA compiler                                 | nvcc    | file path     |
@@ -149,10 +141,12 @@ The [makefile](../deps/makefile) has some optional parameters to configure the b
 
 The libraries will be extracted and build in the `deps/lib` subfolder.
 
+For the GPU build, the makefile gives PETSc the CUDA headers and libraries explicitly instead of letting PETSc search for them. This is needed for CUDA 12.9 and newer, which no longer ship `libnvToolsExt`: PETSc then uses the header-only NVTX in `$CUDA_DIR/include/nvtx3` (available in CUDA 11 and 12). The makefile stops with an error if it cannot find the CUDA toolkit; load a CUDA module or set `CUDA_DIR`.
+
 
 #### Step 2: Setting Environment Variables
 
-Before you are able to compile and run CLAIRE you need to add *environment variables* to your system. When building the libraries a file called `env_source.sh` is created. This file should be located in the [debs](../deps) subfolder. To add the environment variables temporarily (for the current session) to your system, do
+Before you are able to compile and run CLAIRE you need to add *environment variables* to your system. When building the libraries a file called `env_source.sh` is created. This file should be located in the [debs](https://github.com/andreasmang/claire/tree/gpu/deps) subfolder. To add the environment variables temporarily (for the current session) to your system, do
 
 ```bash
 source env_source.sh
@@ -168,7 +162,7 @@ Before you can build CLAIRE you need to
 * Make sure that you have installed all *dependencies* (see prior sections).
 * Make sure all paths and compilers needed in the `makefile` are available on your system, i.e. `mpicxx`, `nvcc`, and the dependencies.
 
-To inspect all options used in the `makefile` for CLAIRE (see [makefile](../makefile)) do (in the top level directory):
+To inspect all options used in the `makefile` for CLAIRE (see [makefile](https://github.com/andreasmang/claire/blob/gpu/makefile)) do (in the top level directory):
 
 ```bash
 make VERBOSE=1 VVERBOSE=1 config
@@ -177,25 +171,25 @@ make VERBOSE=1 VVERBOSE=1 config
 To build the code using the `make` system do (in the top level directory):
 
 ```bash
-make -j
+make -j 8 GPU_VERSION=80
 ```
 
-If you build in parallel using `make -j`, on certain systems to many threads will be used. This will result in compilation errors. To fix this, run `make -j 12` instead (for quick access, you may want to define an alias in your `~/.bashrc`).
+Use the compute capability of your GPU for `GPU_VERSION` (see [One Shot](#oneshot)). Code built for one GPU generation runs on GPUs of the same major version only; for example, `GPU_VERSION=80` runs on A100 and L40S (8.0 and 8.9), but not on H100 (9.0). If you build in parallel using `make -j` without a number, on certain systems to many threads will be used. This will result in compilation errors; give the number of parallel jobs explicitly, e.g., `make -j 8`.
 
-The [makefile](../makefile) also contains optional parameters to configure the build. The parameters can be set by `make PARAMETER=value`. Multiple parameter-value pairs can be passed to the `make` command. The `makefile` to compile the dependencies has following parameters.
+The [makefile](https://github.com/andreasmang/claire/blob/gpu/makefile) also contains optional parameters to configure the build. The parameters can be set by `make PARAMETER=value`. Multiple parameter-value pairs can be passed to the `make` command. The `makefile` to compile the dependencies has following parameters.
 
 | PARAMETER      | Description                                           | Default | Valid Values  |
 | -------------- | ----------------------------------------------------- | ------- | ------        |
 | BUILD_TEST     | build the unit test applications                      | no      | yes; no       |
-| BUILD_PYTHON   | build `pyclaire` python bindings                      | no      | yes; no       |
+| BUILD_PYTHON   | build the `pyclaire` Python bindings (`lib/pyclaire.py`, `lib/_pyclaire.so`; needs SWIG and NumPy) | no | yes; no |
 | BUILD_SHARED   | build CLAIRE as shared library                        | no      | yes; no       |
 | WITH_NIFTI     | build with `niftilib`                                 | yes     | yes; no       |
 | WITH_DEBUG     | build with additional debug informations              | no      | yes; no       |
 | WITH_DEVELOP   | build CLAIRE additional development informations      | no      | yes; no       |
-| WITH_CUDA_MPI  | MPI is CUDA-aware                                     | yes     | yes, no       |
+| WITH_CUDA_MPI  | MPI is CUDA-aware                                     | no      | yes, no       |
 | BUILD_TARGET   | target CPU architecture                               | X86     | X86; POWER9   |
-| GPU_VERSION    | GPU CUDA version to compile, e.g. 35, 60, 70, 75      |         | Compute Capability |
-| CPP_VERSION    | C++ Standard to use                                   | c++11   | c++11; c++14  |
+| GPU_VERSION    | compute capability of the GPU, e.g. 70, 80, 89, 90    |         | Compute Capability |
+| CPP_VERSION    | C++ Standard to use                                   | c++14   | c++11; c++14  |
 | LD_FLAGS       | additional flags for the linker                       |         |               |
 | CXX_FLAGS      | additional flags for the C++ compiler                 |         |               |
 | NVCC_FLAGS     | additional flags for the CUDA compiler                |         |               |
@@ -204,11 +198,12 @@ The [makefile](../makefile) also contains optional parameters to configure the b
 | PETSC_DIR      | main path to the PETSc include and lib directory      |         |               |
 | NIFTI_DIR      | main path to the libnifti include and lib directory   |         |               |
 | ZLIB_DIR       | main path to the zlib include and lib directory       |         |               |
-| PYTHON_DIR     | main path to the Python3 include and lib directory    |         |               |
+| PYTHON_DIR     | include directories of Python and NumPy (for `BUILD_PYTHON`) | those of the `python3` in the `PATH` | |
+| TEST_LAUNCH    | command that starts each unit test run of `make test`, e.g. `srun --overlap -n 1 --mpi=pmix` | | |
 | VERBOSE        | if set to any value the make command is verbose       |         |               |
 | VVERBOSE       | if set to any value the make command is very verbose  |         |               |
 
-Not that the `makefile` generates a cache (`make.cache`) to detect if a complete rebuild of CLAIRE is needed. If this file is removed or does not exsit the next build will first do `make clean` automatically.
+The `makefile` tracks header dependencies: after you edit a header, `make` rebuilds every file that includes it, so `make clean` is not needed. The `makefile` also keeps a cache of the build options (`make.cache`). If the options change, or if this file is removed or does not exist, the next build first does `make clean` automatically.
 
 
 ## Executing CLAIRE <a name="execclaire"></a>
@@ -216,22 +211,35 @@ Not that the `makefile` generates a cache (`make.cache`) to detect if a complete
 If you would like to verify if CLAIRE has been installed correctly, run the following command in your command window:
 
 ```bash
-./bin/claire -synthetic 0
+./bin/claire --synthetic 0
 ```
 
-Additional examples for executing CLAIRE are described in [doc/README-RUNME.md](README-RUNME.md)
+The binaries need the libraries listed in `deps/env_source.sh`, so source it (and load the modules you built with) before you run them.
+
+On clusters that use Slurm, do not start an MPI binary directly from an interactive `srun --pty bash` shell. Open MPI then fails at startup, for example with `srun: error: PMK_KVS_Barrier duplicate request from task 0`. Start it as its own job step instead:
+
+```bash
+srun --overlap -n 1 --mpi=pmix ./bin/claire --synthetic 0
+```
+
+`--overlap` lets the step share the resources of your interactive shell; in a batch script it is not needed. If your Slurm and MPI do not support PMIx, use `--mpi=pmi2` (`srun --mpi=list` shows the options).
+
+Additional examples for executing CLAIRE are described in [doc/README-RUNME.md](README-RUNME.md). The unit tests are described in [doc/README-RUNME.md](README-RUNME.md#testing).
 
 
 ## Additional Info for Dependencies <a name="depsinf"></a>
 
 ### PETSc
-* PETSc webpage: [https://www.mcs.anl.gov/petsc](https://www.mcs.anl.gov/petsc)
+
+* PETSc webpage: [https://petsc.org](https://petsc.org/release/)
 * description: library for numerics, linear algebra, and optimization
-* source code also available on bitbucket: [https://bitbucket.org/petsc/petsc](https://bitbucket.org/petsc/petsc)
+* source code also available on gitlab: [https://gitlab.com/petsc/petsc](https://gitlab.com/petsc/petsc)
 * versions that have been succesfully used by our group:
-	* [petsc-lite-3.11.4.tar.gz](http://ftp.mcs.anl.gov/pub/petsc/release-snapshots/petsc-lite-3.11.4.tar.gz)
+	* [petsc-lite-3.21.0.tar.gz](https://web.cels.anl.gov/projects/petsc/download/release-snapshots/petsc-lite-3.21.0.tar.gz) (with CUDA 12.9)
+	* [petsc-lite-3.11.4.tar.gz](https://web.cels.anl.gov/projects/petsc/download/release-snapshots/petsc-lite-3.11.4.tar.gz)
 
 ### nifticlib
+
 * NIFTICLIB webpage: [http://niftilib.sourceforge.net](http://niftilib.sourceforge.net)
 * description: library to read and write NIFTI images
 * see [https://sourceforge.net/projects/niftilib/files/nifticlib](https://sourceforge.net/projects/niftilib/files/nifticlib)
@@ -267,19 +275,60 @@ To test if the compilation worked check if the binaries are available in the `bi
 ```bash
 cd bin
 idev -N1 # launch an interactive session with one node
-ibrun ./claire -help
-ibrun ./claire -synthetic 0 -nx 128
+ibrun ./claire --help
+ibrun ./claire --synthetic 0 --grid-size 128
 ```
 
 A job submission file for TACC's Longhorn system (for multi-GPU exection) can be found in [doc/examples/longhorn_mgpu.slurm](examples/longhorn_mgpu.slurm).
 
 
+### Tufts University HPC Cluster (11/2026)
+
+More information about the Tufts HPC cluster can be found at [https://rtguides.it.tufts.edu/hpc/](https://rtguides.it.tufts.edu/hpc/). Do not build or run software on the login nodes; start an interactive session on a compute node first.
+
+Tested on Rocky Linux 9.6 with an NVIDIA A100 80GB and the following modules (`openmpi/4.1.8-cuda` also loads `cuda/12.9.0`):
+```bash
+module load gcc/12.4.0 openmpi/4.1.8-cuda cmake/3.31.6
+```
+Do not use `gcc/15.1.0`: CUDA 12.9 does not support it as host compiler.
+
+Compilation of CLAIRE and its dependencies (in an interactive session on a GPU node; the dependency build takes 20 to 40 minutes):
+```bash
+srun -p preempt --qos=preempt -n 8 --mem=32g --gres=gpu:a100:1 -t 6:00:00 --pty bash
+module load gcc/12.4.0 openmpi/4.1.8-cuda cmake/3.31.6
+cd deps
+make GPU_VERSION=80
+source env_source.sh
+cd ..
+make -j 8 GPU_VERSION=80
+```
+With `GPU_VERSION` set, building in a CPU-only session (`-p batch`, no `--gres`) should also work, but we have not tested it. Jobs in the `preempt` partition can be preempted.
+
+To execute CLAIRE (and the unit tests) from that session, start each run as a job step:
+```bash
+srun --overlap -n 1 --mpi=pmix ./bin/claire --synthetic 0 --grid-size 128
+```
+
+GPU types on the cluster and the matching `GPU_VERSION` (build the dependencies and CLAIRE for the GPU you run on):
+
+| GPU (`--gres=gpu:<type>:1`) | GPU_VERSION |
+| ---                         | ---         |
+| `a100`                      | 80          |
+| `l40`, `l40s`               | 89          |
+| `h100`, `h200`              | 90          |
+| `rtx_pro_6000`              | 120         |
+
+
 
 ## Troubleshooting / Known Issues <a name="faq"></a>
 
-* if MPI is not compiled with CUDA-aware options, add the file `.petscrc` to the working directory and add the option `-use_gpu_aware_mpi 0`
+* if MPI is not compiled with CUDA-aware options, add the file `.petscrc` to the working directory and add the option `-use_gpu_aware_mpi 0`, or build the dependencies with `make WITH_CUDA_MPI=no` (then `env_source.sh` sets this option)
 * CUDA >= 11.0 is only supported with PETSc >= 3.14.
 * Kepler GPUs work with PETSc 3.12.4  (others not tested)
-* Compiling PETSc with CUDA support on cluster login nodes without GPUs might fail
+* Compiling PETSc with CUDA support on nodes without GPUs fails unless `GPU_VERSION` is set, because PETSc's configure otherwise detects the GPU
+* PETSc's configure stops with `Unable to find cuda in default locations` or `--with-cuda-dir=... did not work`: the dependency makefile handles both (see [Step 1](#dependencies)). If you build PETSc yourself with CUDA 12.9 or newer, pass `--with-cuda-include='[$CUDA_HOME/include/nvtx3,$CUDA_HOME/include]'` and an explicit `--with-cuda-lib` list without `-lnvToolsExt` (see [deps/makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile)), and add `-Wno-deprecated-gpu-targets` to the CUDA compiler (`--with-cudac`); otherwise newer `nvcc` versions print a warning that makes PETSc's configure checks fail
+* `srun: error: PMK_KVS_Barrier duplicate request from task 0` when you start CLAIRE in an interactive Slurm session: start the binary with `srun --overlap -n 1 --mpi=pmix` (see [Executing CLAIRE](#execclaire))
+* `error while loading shared libraries: libpetsc.so...` when you run a binary: source `deps/env_source.sh` and load the modules you built with
+* the PETSc download address `ftp.mcs.anl.gov` does not have all releases; the dependency makefile downloads from `web.cels.anl.gov`
 * PNETCDF is currently not tested for GPUs
 * The GPU version of CLAIRE can currently only be compiled in single precision. This limits the selection of regularization operators to H1-type regularization only. There are issues with the numerical accuracy of H2- and H3-type regularization operators for single precision. Applying these operators requires a compilation in double precision (available on the GPU branch) 

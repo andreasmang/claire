@@ -42,7 +42,7 @@ struct GridData {
     //accfft_plan* fftplan;
     //accfft_plan_t<ScalarType, ComplexType, FFTWPlanType>* fftplan;  ///< accfft plan
     //FFTPlanType* fftplan;  ///< accfft plan
-    
+
 
     IntType nx[3];
     IntType osize[3];
@@ -71,6 +71,7 @@ class Preprocessing {
     PetscErrorCode SetOptCoarse(RegOpt*);
     PetscErrorCode SetReadWrite(ReadWriteType*);
     PetscErrorCode Smooth(Vec, Vec, IntType nc = 1);
+    PetscErrorCode Smooth(Vec, IntType nc = 1);
     PetscErrorCode ApplyRectFreqFilter(Vec, Vec, ScalarType, bool flag = true);
     PetscErrorCode ApplyRectFreqFilter(VecField*, VecField*, ScalarType, bool flag = true);
 
@@ -88,12 +89,14 @@ class Preprocessing {
     PetscErrorCode MultiCompImage2Labels(Vec, Vec, Vec, int);
     PetscErrorCode MultiCompImage2Labels(Vec, Vec);
     PetscErrorCode EnsurePatitionOfUnity(Vec);
+    PetscErrorCode GetLabels(Vec);
 
  private:
     PetscErrorCode ClearMemory();
     PetscErrorCode Initialize();
 
     PetscErrorCode GaussianSmoothing(Vec, Vec, IntType);
+    PetscErrorCode GaussianSmoothing(Vec, IntType);
     PetscErrorCode LaplacianSmoothing(Vec, Vec, IntType);
 
     PetscErrorCode GridChangeCommDataRestrict();
@@ -104,10 +107,10 @@ class Preprocessing {
     RegOpt* m_Opt;
     RegOpt* m_OptCoarse;
     ReadWriteType* m_ReadWrite;
-    
+
     FourierTransform *m_fine_fft;
     FourierTransform *m_coarse_fft;
-    
+
     FourierTransform *m_transform_fft;
 
     std::vector< std::vector<IntType> > m_IndicesF;

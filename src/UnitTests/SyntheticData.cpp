@@ -114,6 +114,14 @@ PetscErrorCode ComputeSyntheticVelocity(ScalarType* v, ScalarType* x, int vcase)
         v[0] = sin(x1);
         v[1] = cos(x2);
         v[2] = sin(x3);
+    } else if (vcase == 4) {
+        v[0] = 1.;
+        v[1] = 0.0;
+        v[2] = 0.0;
+    } else if (vcase == 5) {
+        v[0] = 0;
+        v[1] = 0;
+        v[2] = 0;
     } else {
       ierr = DebugNotImplemented(); CHKERRQ(ierr);
     }
@@ -187,9 +195,9 @@ PetscErrorCode ComputeSyntheticData(reg::VecField*& v, reg::RegOpt* opt, IntType
                     p_v2[i] = 0.0;
                     p_v3[i] = 0.0;
                 } else if (vcase == 5) {
-                    p_v1[i] = i1+i2+i3;
-                    p_v2[i] = 1.0;
-                    p_v3[i] = 1.0;
+                    p_v1[i] = 0;
+                    p_v2[i] = 0;
+                    p_v3[i] = 0;
                 }
             }  // i1
         }  // i2
@@ -247,58 +255,71 @@ PetscErrorCode ComputeDiffFunction(VecField *v, VecField *dv, int type, reg::Reg
                 // compute linear / flat index
                 i = reg::GetLinearIndex(i1, i2, i3, opt->m_Domain.isize);
                 
-                switch (type) {
-                case 0: // grad : sca -> vec
-                  pv[0][i]  = sin(M_PI*sin(x1)) *
-                              sin(M_PI*sin(x2)) *
-                              sin(M_PI*sin(x3));
-                  pdv[0][i] = M_PI*cos(x1)*cos(M_PI*sin(x1)) *
-                              sin(M_PI*sin(x2)) *
-                              sin(M_PI*sin(x3));
-                  pdv[1][i] = sin(M_PI*sin(x1)) *
-                              M_PI*cos(x2)*cos(M_PI*sin(x2)) *
-                              sin(M_PI*sin(x3));
-                  pdv[2][i] = sin(M_PI*sin(x1)) *
-                              sin(M_PI*sin(x2)) *
-                              M_PI*cos(x3)*cos(M_PI*sin(x3));
-                  break;
-                case 1: // div : vec -> sca
-                  pv[0][i]  = sin(M_PI*sin(x1)) * sin(x2) * cos(x3);
-                  pv[1][i]  = sin(M_PI*sin(x2)) * sin(x3) * cos(x1);
-                  pv[2][i]  = sin(M_PI*sin(x3)) * sin(x1) * cos(x2);
-                  pdv[0][i] = M_PI*cos(x1)*cos(M_PI*sin(x1)) * sin(x2) * cos(x3)
-                            + M_PI*cos(x2)*cos(M_PI*sin(x2)) * sin(x3) * cos(x1)
-                            + M_PI*cos(x3)*cos(M_PI*sin(x3)) * sin(x1) * cos(x2);
-                  break;
-                case 2: // lap : vec -> vec
-                  pv[0][i]  = sin(M_PI*sin(x1)) * sin(10*x2) * cos(4*x3);
-                  pv[1][i]  = pv[0][i];
-                  pv[2][i]  = pv[0][i];
-                  pdv[0][i] = (-M_PI*M_PI*cos(x1)*cos(x1)*sin(M_PI*sin(x1))-M_PI*sin(x1)*cos(M_PI*sin(x1)))*sin(10*x2)*cos(4*x3)
-                            - 100*sin(M_PI*sin(x1))*sin(10*x2)*cos(4*x3)
-                            - 16*sin(M_PI*sin(x1))*sin(10*x2)*cos(4*x3);
-                  pdv[1][i] = pdv[0][i];
-                  pdv[2][i] = pdv[0][i];
-                  break;
-                case 3: // simple function for grad
-                  pv[0][i] = i;
-                  pdv[0][i] = 0;
-                  pdv[1][i] = 0;
-                  pdv[2][i] = 0;
-                  break;
-                case 4:
-                  pv[0][i]  = sin(s*x1)*sin(s*x2)*sin(s*x3);
-                  pdv[0][i] = s*cos(s*x1)*sin(s*x2)*sin(s*x3);
-                  pdv[1][i] = s*sin(s*x1)*cos(s*x2)*sin(s*x3);
-                  pdv[2][i] = s*sin(s*x1)*sin(s*x2)*cos(s*x3);
-                  break;
-                case 5:
-                  pv[0][i]  = sin(s*x3);
-                  pdv[0][i] = 0;
-                  pdv[1][i] = 0;
-                  pdv[2][i] = s*cos(s*x3);
-                  break;
-                };
+                if (type < 0) {
+                  ScalarType w = -type;
+                  pv[0][i]  = sin(x1*w) * sin(x2*w) * sin(x3*w);
+                  //pv[1][i]  = sin(x2*w) * sin(x3*w) * sin(x1*w);
+                  //pv[2][i]  = sin(x3*w) * sin(x1*w) * sin(x2*w);
+                  pdv[0][i] = w*cos(x1*w) * sin(x2*w) * sin(x3*w) //Div v
+                            + w*cos(x2*w) * sin(x3*w) * sin(x1*w)
+                            + w*cos(x3*w) * sin(x1*w) * sin(x2*w);
+                  pdv[1][i] = - w*w*sin(x1*w) * sin(x2*w) * sin(x3*w)
+                              - sin(x1*w) * w*w*sin(w*x2) * sin(x3*w)
+                              - sin(x1*w) * sin(w*x2) * w*w*sin(x3*w); // Lap v0
+                } else {
+                  switch (type) {
+                  case 0: // grad : sca -> vec
+                    pv[0][i]  = sin(M_PI*sin(x1)) *
+                                sin(M_PI*sin(x2)) *
+                                sin(M_PI*sin(x3));
+                    pdv[0][i] = M_PI*cos(x1)*cos(M_PI*sin(x1)) *
+                                sin(M_PI*sin(x2)) *
+                                sin(M_PI*sin(x3));
+                    pdv[1][i] = sin(M_PI*sin(x1)) *
+                                M_PI*cos(x2)*cos(M_PI*sin(x2)) *
+                                sin(M_PI*sin(x3));
+                    pdv[2][i] = sin(M_PI*sin(x1)) *
+                                sin(M_PI*sin(x2)) *
+                                M_PI*cos(x3)*cos(M_PI*sin(x3));
+                    break;
+                  case 1: // div : vec -> sca
+                    pv[0][i]  = sin(M_PI*sin(x1)) * sin(x2) * cos(x3);
+                    pv[1][i]  = sin(M_PI*sin(x2)) * sin(x3) * cos(x1);
+                    pv[2][i]  = sin(M_PI*sin(x3)) * sin(x1) * cos(x2);
+                    pdv[0][i] = M_PI*cos(x1)*cos(M_PI*sin(x1)) * sin(x2) * cos(x3)
+                              + M_PI*cos(x2)*cos(M_PI*sin(x2)) * sin(x3) * cos(x1)
+                              + M_PI*cos(x3)*cos(M_PI*sin(x3)) * sin(x1) * cos(x2);
+                    break;
+                  case 2: // lap : vec -> vec
+                    pv[0][i]  = sin(M_PI*sin(x1)) * sin(10*x2) * cos(4*x3);
+                    pv[1][i]  = pv[0][i];
+                    pv[2][i]  = pv[0][i];
+                    pdv[0][i] = (-M_PI*M_PI*cos(x1)*cos(x1)*sin(M_PI*sin(x1))-M_PI*sin(x1)*cos(M_PI*sin(x1)))*sin(10*x2)*cos(4*x3)
+                              - 100*sin(M_PI*sin(x1))*sin(10*x2)*cos(4*x3)
+                              - 16*sin(M_PI*sin(x1))*sin(10*x2)*cos(4*x3);
+                    pdv[1][i] = pdv[0][i];
+                    pdv[2][i] = pdv[0][i];
+                    break;
+                  case 3: // simple function for grad
+                    pv[0][i] = i;
+                    pdv[0][i] = 0;
+                    pdv[1][i] = 0;
+                    pdv[2][i] = 0;
+                    break;
+                  case 4:
+                    pv[0][i]  = sin(s*x1)*sin(s*x2)*sin(s*x3);
+                    pdv[0][i] = s*cos(s*x1)*sin(s*x2)*sin(s*x3);
+                    pdv[1][i] = s*sin(s*x1)*cos(s*x2)*sin(s*x3);
+                    pdv[2][i] = s*sin(s*x1)*sin(s*x2)*cos(s*x3);
+                    break;
+                  case 5:
+                    pv[0][i]  = sin(s*x3);
+                    pdv[0][i] = 0;
+                    pdv[1][i] = 0;
+                    pdv[2][i] = s*cos(s*x3);
+                    break;
+                  };
+                }
 
             }  // i1
         }  // i2

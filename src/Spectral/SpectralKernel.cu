@@ -67,6 +67,15 @@ PetscErrorCode SpectralKernel::Scale(ComplexType *pX, ScalarType val) {
   PetscFunctionReturn(ierr);
 }
 
+PetscErrorCode SpectralKernel::Nyquist(ComplexType *pX) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+
+  ierr = SpectralKernelCallGPU<NyquistKernel>(nstart, nx, nl, pX); CHKERRQ(ierr);
+  
+  PetscFunctionReturn(ierr);
+}
+
 __global__ void FilterKernel(int3 wave, int3 nl, ComplexType *x, int3 nxc) {
   int i3 = threadIdx.x + blockIdx.x*blockDim.x;
   int i2 = blockIdx.y;
@@ -177,6 +186,45 @@ PetscErrorCode SpectralKernel::Prolong(ComplexType *pXf, const ComplexType *pXc,
   }
   
   cudaDeviceSynchronize();
+  
+  PetscFunctionReturn(ierr);
+}
+
+PetscErrorCode SpectralKernel::Spectrum(ScalarType &norm, ComplexType *pXHat, IntType *f_min, IntType *f_max) {
+  PetscErrorCode ierr = 0;
+  int3 w_min, w_max;
+  ScalarType scale;
+  PetscFunctionBegin;
+  
+  
+  w_min.x = f_min[0]; 
+  w_min.y = f_min[1]; 
+  w_min.z = f_min[2]; 
+
+  w_max.x = f_max[0];
+  w_max.y = f_max[1];
+  w_max.z = f_max[2];
+
+  scale = 1. / (nx[0] * nx[1] * nx[2]); 
+
+  ierr = SpectralReductionKernelCallGPU<SpectrumKernel>(norm, pWS, nstart, nx, nl, pXHat, w_min, w_max, scale); CHKERRQ(ierr);
+  
+  PetscFunctionReturn(ierr);
+}
+
+PetscErrorCode SpectralKernel::FP16(void *pX) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+
+  ierr = SpectralKernelCallGPU<FP16Kernel>(nstart, nx, nl, static_cast<ComplexType*>(pX)); CHKERRQ(ierr);
+  
+  PetscFunctionReturn(ierr);
+}
+PetscErrorCode SpectralKernel::BF16(void *pX) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+
+  ierr = SpectralKernelCallGPU<BF16Kernel>(nstart, nx, nl, static_cast<ComplexType*>(pX)); CHKERRQ(ierr);
   
   PetscFunctionReturn(ierr);
 }

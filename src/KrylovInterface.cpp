@@ -56,7 +56,7 @@ PetscErrorCode KrylovMonitor(KSP krylovmethod, IntType it,
         ierr = DispKSPConvReason(reason); CHKERRQ(ierr);
     }
 
-    if (optprob->GetOptions()->m_Log.enabled[LOGKSPRES]) {
+    if (optprob->GetOptions()->m_Log.enabled[LOGKSPRES] || optprob->GetOptions()->m_Log.enabled[LOGRELKSPRES]) {
         optprob->GetOptions()->LogKSPResidual(it, rnorm);
     }
 
@@ -96,7 +96,7 @@ PetscErrorCode PreKrylovSolve(KSP krylovmethod, Vec b, Vec x, void* ptr) {
     (void)krylovmethod;
 
     optprob = reinterpret_cast<OptimizationProblem*>(ptr);
-    
+
     ierr = Assert(optprob != NULL, "null pointer"); CHKERRQ(ierr);
 
     // set the iteration count to zero
@@ -268,24 +268,32 @@ PetscErrorCode DispKSPConvReason(KSPConvergedReason flag) {
             ierr = WrngMsg(msg); CHKERRQ(ierr);
             break;
         }
+#if PETSC_VERSION_GE(3,19,0)
+        case KSP_CONVERGED_NEG_CURVE:  // renamed from KSP_CONVERGED_CG_NEG_CURVE in 3.19
+#else
         case KSP_CONVERGED_CG_NEG_CURVE:
+#endif
         {
             msg = "krylov method: negative curvature detected";
             ierr = WrngMsg(msg); CHKERRQ(ierr);
             break;
         }
+#if PETSC_VERSION_GE(3,19,0)
+        case KSP_CONVERGED_STEP_LENGTH:  // renamed from KSP_CONVERGED_CG_CONSTRAINED in 3.19
+#else
         case KSP_CONVERGED_CG_CONSTRAINED:
+#endif
         {
             msg = "krylov method: convergence is reached";
             ierr = WrngMsg(msg); CHKERRQ(ierr);
             break;
         }
-        case KSP_CONVERGED_STEP_LENGTH:
+/*      case KSP_CONVERGED_STEP_LENGTH:
         {
             msg = "krylov method: converged step length";
             ierr = WrngMsg(msg); CHKERRQ(ierr);
             break;
-        }
+        } */
         case KSP_CONVERGED_HAPPY_BREAKDOWN:
         {
             msg = "krylov method: converged happy break down";

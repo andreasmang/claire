@@ -6,12 +6,12 @@
 bindir=../../bin
 
 # execute claire with default settings
-$bindir/claire -synthetic 0
+$bindir/claire --synthetic 0
 
 
 #### commands explained
 # > $bindir/claire --- name of the binary 
-# > -synthetic 0   --- select synthetic test problem 
+# > --synthetic 0  --- select synthetic test problem 
 
 
 

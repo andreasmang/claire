@@ -70,6 +70,43 @@ struct H0Kernel2 {
   }
 };
 
+template<bool add> struct H0KernelgMgMT {
+  // computes: grad M \otimes grad M
+  template<typename T> KernelOperator (int i, T* mvx, T* mvy, T* mvz, 
+                                       const T* rx, const T* ry, const T* rz,
+                                       const T* gmtx, const T* gmty, const T* gmtz,
+                                       T scale) {
+    T gmt00 = gmtx[i]*gmtx[i];
+    T gmt01 = gmtx[i]*gmty[i];
+    T gmt02 = gmtx[i]*gmtz[i];
+    T gmt11 = gmty[i]*gmty[i];
+    T gmt12 = gmty[i]*gmtz[i];
+    T gmt22 = gmtz[i]*gmtz[i];
+    
+    mvx[i] =  scale*(gmt00*rx[i] + gmt01*ry[i] + gmt02*rz[i]);
+    mvy[i] =  scale*(gmt01*rx[i] + gmt11*ry[i] + gmt12*rz[i]);
+    mvz[i] =  scale*(gmt02*rx[i] + gmt12*ry[i] + gmt22*rz[i]);
+  }
+};
+template<> struct H0KernelgMgMT<true> {
+  // computes: grad M \otimes grad M
+  template<typename T> KernelOperator (int i, T* mvx, T* mvy, T* mvz, 
+                                       const T* rx, const T* ry, const T* rz,
+                                       const T* gmtx, const T* gmty, const T* gmtz,
+                                       T scale) {
+    T gmt00 = gmtx[i]*gmtx[i];
+    T gmt01 = gmtx[i]*gmty[i];
+    T gmt02 = gmtx[i]*gmtz[i];
+    T gmt11 = gmty[i]*gmty[i];
+    T gmt12 = gmty[i]*gmtz[i];
+    T gmt22 = gmtz[i]*gmtz[i];
+    
+    mvx[i] += scale*(gmt00*rx[i] + gmt01*ry[i] + gmt02*rz[i]);
+    mvy[i] += scale*(gmt01*rx[i] + gmt11*ry[i] + gmt12*rz[i]);
+    mvz[i] += scale*(gmt02*rx[i] + gmt12*ry[i] + gmt22*rz[i]);
+  }
+};
+
 struct H0Kernel {
   // computes: grad M \otimes grad M
   template<typename T> KernelOperator (int i, T* mvx, T* mvy, T* mvz, 

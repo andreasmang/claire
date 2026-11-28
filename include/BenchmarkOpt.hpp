@@ -53,6 +53,7 @@ class BenchmarkOpt : public RegOpt {
     virtual PetscErrorCode ParseArguments(int, char**);
     virtual PetscErrorCode Usage(bool advanced = false);
     virtual PetscErrorCode CheckArguments(void);
+    void RegisterOptions(OptionTable&);
 
     int m_BenchmarkID;
     int m_NumRepeats;

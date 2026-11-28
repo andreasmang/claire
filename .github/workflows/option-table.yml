@@ -1,0 +1,34 @@
+# Checks that need only a C++ compiler (no CUDA, MPI or PETSc): the unit test of the command line
+# option table (include/OptionTable.hpp) with GCC and Clang, compiled without warnings, and
+# the test scripts. The GPU tests (make BUILD_TEST=yes test) run on a GPU machine; see
+# doc/README-RUNME.md.
+name: option table
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-options:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: unit test of the option table
+        run: make test-options CXX=c++
+
+      - name: no compiler warnings
+        run: |
+          c++ -std=c++14 -Wall -Wextra -pedantic -Werror -fsyntax-only -Iinclude \
+              src/OptionTable.cpp src/UnitTests/TestOptionTable.cpp
+
+      - name: shell scripts parse
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done

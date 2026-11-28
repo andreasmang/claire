@@ -29,7 +29,7 @@ CXXFLAGS += -g $(CXX_FLAGS)
 LDFLAGS += -g $(LD_FLAGS)
 
 ifeq ($(WITH_DEVELOP), yes)
-	CXXFLAGS += -DZEITGEIST
+	CXXFLAGS += -DZEITGEIST -DWITH_DEVELOP
 endif
 
 ifeq ($(WITH_DEVELOP_EXTRA), yes)
@@ -62,6 +62,7 @@ $(error GPU build only supports single precision)
 		LDFLAGS += -lnvToolsExt
 	endif
 	ifdef GPU_VERSION
+		CXXFLAGS += -DREG_GPU_VERSION=$(GPU_VERSION)
 		NVCCFLAGS += -gencode arch=compute_$(GPU_VERSION),code=sm_$(GPU_VERSION)
 	endif 
 else
@@ -69,19 +70,30 @@ $(error This branch only supports GPU build)
 endif
 
 PETSC_DIR ?= ./deps/lib
-INCLUDES += $(PETSC_DIR)/include
-LIBRARIES += $(PETSC_DIR)/lib
+#INCLUDES += $(PETSC_DIR)/include
+#LIBRARIES += $(PETSC_DIR)/lib
+INCLUDES += $(PETSC_DIR)/$(PETSC_ARCH_SINGLE)/include
+LIBRARIES += $(PETSC_DIR)/$(PETSC_ARCH_SINGLE)/lib
 LDFLAGS += -lpetsc -lf2clapack -lf2cblas
 
 #python build needs shared library
-PYTHON_DIR = /usr/include/python3.5
 BUILD_SHARED ?= no
 ifeq ($(BUILD_PYTHON),yes)
 	override BUILD_SHARED = yes
+    # headers of Python and NumPy (for numpy.i), by default those of the python3 in the PATH
+    ifndef PYTHON_DIR
+        PYTHON_DIR := $(shell python3 -c "import sysconfig; print(sysconfig.get_paths()['include'])") \
+                      $(shell python3 -c "import numpy; print(numpy.get_include())")
+    endif
 	INCLUDES += $(PYTHON_DIR)
 endif
 
-GIT_VERSION := $(shell git describe --abbrev=4 --always --tags)
+# the version (--version, logs): git describe, or without git (e.g., a release archive) the
+# version in CITATION.cff; the makefile recompiles the files that print it when it changes
+GIT_VERSION := $(shell git describe --abbrev=4 --always --tags 2>/dev/null)
+ifeq ($(GIT_VERSION),)
+	GIT_VERSION := $(shell sed -n 's/^version: *//p' CITATION.cff 2>/dev/null)
+endif
 CXXFLAGS += -DGIT_VERSION=$(GIT_VERSION)
 
 CXXFLAGS += -Wall -Wno-unused-function -c -std=$(CPP_VERSION)
@@ -125,20 +137,35 @@ endif
 
 ifeq ($(WITH_PNETCDF), yes)
 	CXXFLAGS += -DREG_HAS_PNETCDF
-	PNETCDF_DIR ?= ./
-	INCLUDES += $(PNETCDF_DIR)/include
-	LIBRARIES += $(PNETCDF_DIR)/lib
+	PNETCDF_DIR ?= ./deps/lib
+	INCLUDES += $(PNETCDF_DIR)/include/
+	LIBRARIES += $(PNETCDF_DIR)/lib/
 	LDFLAGS += -lpnetcdf
+#	LDFLAGS += -lnetcdf
+#	LDFLAGS += -lhdf5 -lhdf5_hl -lhdf5_tools
+	LDFLAGS += -lcurl
 endif
 
 ifeq ($(BUILD_SHARED),yes)
-	LDFLAGS += -lclaire
+	# the run path lets the programs and pyclaire find lib/libclaire.so without LD_LIBRARY_PATH
+	LDFLAGS += -lclaire -Wl,-rpath,$(abspath $(LIB_DIR))
 endif
 
-CACHE = "$(BUILD_GPU) $(BUILD_TEST) $(BUILD_PYTHON) $(WITH_NIFTI) $(WITH_PNETCDF) $(WITH_DOUBLE) $(WITH_DEBUG) $(BUILD_SHARED) $(WITH_DEBUG) $(BUILD_TARGET) $(GPU_VERSION) $(shell uname -a)"
+# settings of the build (saved in make.cache by 'all'). If they differ from the last build,
+# the old build files are removed while make reads the makefiles, before anything is compiled.
+# (A 'clean' prerequisite is not enough: in parallel builds make has already seen the old
+# objects and treats them as up to date after they are deleted.) The settings name the
+# operating system and the compilers, not the host, so a job on another node of the same
+# cluster reuses the build.
+CACHE = "$(BUILD_GPU) $(BUILD_TEST) $(BUILD_PYTHON) $(WITH_NIFTI) $(WITH_PNETCDF) $(WITH_DOUBLE) $(WITH_DEBUG) $(WITH_DEVELOP) $(WITH_CUDA_MPI) $(BUILD_SHARED) $(BUILD_TARGET) $(GPU_VERSION) $(CPP_VERSION) $(shell uname -sm) $(shell command -v $(CXX)) $(shell command -v $(NVCC))"
 
-OLD_CACHE = "$(shell touch make.cache; cat make.cache)"
+OLD_CACHE = "$(shell cat make.cache 2>/dev/null)"
 
+# goals that compile nothing do not remove the build
+NO_BUILD_GOALS = clean config test-options
 ifneq ($(strip $(OLD_CACHE)), $(strip $(CACHE)))
-	PRESTEPS += clean
+ifneq ($(filter-out $(NO_BUILD_GOALS),$(or $(MAKECMDGOALS),all)),)
+$(info build settings changed: removing old build files)
+$(shell $(RM) -r $(LIB_DIR) $(BUILD_DIR) $(OBJ_DIR) make.cache)
+endif
 endif

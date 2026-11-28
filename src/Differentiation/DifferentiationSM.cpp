@@ -308,6 +308,40 @@ PetscErrorCode DifferentiationSM::Laplacian(ScalarType *l1,
     PetscFunctionReturn(ierr);
 }
 
+PetscErrorCode DifferentiationSM::DivergenceX1(Vec l, const Vec v) {
+    PetscErrorCode ierr = 0;
+    const ScalarType *pv = nullptr;
+    ScalarType *pl;
+    PetscFunctionBegin;
+    
+    ierr = GetRawPointerRead(v, &pv); CHKERRQ(ierr);
+    ierr = GetRawPointerWrite(l, &pl); CHKERRQ(ierr);
+    
+    
+    DebugGPUStartEvent("FFT Divergence");
+    
+    ZeitGeist_define(FFT_DIV);
+    ZeitGeist_tick(FFT_DIV);
+    
+    
+    
+    this->m_Opt->StartTimer(FFTSELFEXEC);
+    ierr = this->ComputeForwardFFT(pv); CHKERRQ(ierr);
+    ierr = this->m_SpectralKernel.DivergenceX1(); CHKERRQ(ierr);
+    ierr = this->ComputeInverseFFT(pl);
+    this->m_Opt->StopTimer(FFTSELFEXEC);
+    this->m_Opt->IncrementCounter(FFT, FFTDIV);
+    
+    
+    ZeitGeist_tock(FFT_DIV);
+    
+    DebugGPUStopEvent();
+    
+    ierr = RestoreRawPointerWrite(l, &pl); CHKERRQ(ierr);
+    ierr = RestoreRawPointerRead(v, &pv); CHKERRQ(ierr);
+    
+    PetscFunctionReturn(ierr);
+}
 /********************************************************************
  * @brief compute divergence of a vector field
  *******************************************************************/
@@ -457,6 +491,38 @@ PetscErrorCode DifferentiationSM::RegTriLapFunc(VecField* bv, VecField* v, Scala
     PetscFunctionReturn(ierr);
 }
 
+PetscErrorCode DifferentiationSM::InvRegLapOp(Vec bv, const Vec v, bool usesqrt, ScalarType b0, ScalarType b1) {
+    PetscErrorCode ierr = 0;
+    PetscFunctionBegin;
+    
+    DebugGPUStartEvent("FFT inverse scalar laplacian regularization operator");
+    
+    ZeitGeist_define(FFT_INVREG);
+    ZeitGeist_tick(FFT_INVREG);
+    
+    this->m_Opt->StartTimer(FFTSELFEXEC);
+    
+    const ScalarType *pv = nullptr;
+    ScalarType *pbv;
+    
+    ierr = GetRawPointerRead(v, &pv); CHKERRQ(ierr);
+    ierr = GetRawPointerWrite(bv, &pbv); CHKERRQ(ierr);
+    
+    ierr = this->ComputeForwardFFT(pv); CHKERRQ(ierr);
+    ierr = this->m_SpectralKernel.ScaInverseLaplacian(usesqrt, b0, b1); CHKERRQ(ierr);
+    ierr = this->ComputeInverseFFT(pbv); CHKERRQ(ierr);
+    
+    ierr = RestoreRawPointerWrite(bv, &pbv); CHKERRQ(ierr);
+    ierr = RestoreRawPointerRead(v, &pv); CHKERRQ(ierr);
+    
+    this->m_Opt->StopTimer(FFTSELFEXEC);
+    
+    ZeitGeist_tock(FFT_INVREG);
+    
+    DebugGPUStopEvent();
+
+    PetscFunctionReturn(ierr);
+}
 PetscErrorCode DifferentiationSM::InvRegLapOp(VecField* bv, VecField* v, bool usesqrt, ScalarType b0, ScalarType b1) {
     PetscErrorCode ierr = 0;
     PetscFunctionBegin;
@@ -540,7 +606,30 @@ PetscErrorCode DifferentiationSM::LerayOperator(VecField* bv, VecField* v, Scala
 
     PetscFunctionReturn(ierr);
 }
-PetscErrorCode DifferentiationSM::InvRegLerayOp(VecField* bv, VecField* v, ScalarType b0, ScalarType b1, ScalarType b2) {
+PetscErrorCode DifferentiationSM::LerayLapOperator(ScaField* bv, ScaField* v, ScalarType b0, ScalarType b1) {
+    PetscErrorCode ierr = 0;
+    PetscFunctionBegin;
+    
+    DebugGPUStartEvent("FFT leray operator");
+    
+    ZeitGeist_define(FFT_xPROJ);
+    ZeitGeist_tick(FFT_xPROJ);
+    
+    this->m_Opt->StartTimer(FFTSELFEXEC);
+    
+    ierr = this->ComputeForwardFFT(v); CHKERRQ(ierr);
+    ierr = this->m_SpectralKernel.LerayLap(b0, b1); CHKERRQ(ierr);
+    ierr = this->ComputeInverseFFT(bv); CHKERRQ(ierr);
+    
+    this->m_Opt->StopTimer(FFTSELFEXEC);
+    
+    ZeitGeist_tock(FFT_xPROJ);
+    
+    DebugGPUStopEvent();
+
+    PetscFunctionReturn(ierr);
+}
+PetscErrorCode DifferentiationSM::InvRegLerayOp(VecField* bv, VecField* v, ScalarType b0, ScalarType b1, ScalarType b2, bool sqrt) {
     PetscErrorCode ierr = 0;
     PetscFunctionBegin;
     
@@ -552,7 +641,7 @@ PetscErrorCode DifferentiationSM::InvRegLerayOp(VecField* bv, VecField* v, Scala
     this->m_Opt->StartTimer(FFTSELFEXEC);
     
     ierr = this->ComputeForwardFFT(v); CHKERRQ(ierr);
-    ierr = this->m_SpectralKernel.InvRegLeray(b0, b1, b2); CHKERRQ(ierr);
+    ierr = this->m_SpectralKernel.InvRegLeray(b0, b1, b2, sqrt); CHKERRQ(ierr);
     ierr = this->ComputeInverseFFT(bv); CHKERRQ(ierr);
     
     this->m_Opt->StopTimer(FFTSELFEXEC);
@@ -575,6 +664,7 @@ PetscErrorCode DifferentiationSM::GaussianFilter(ScalarType* bv, const ScalarTyp
     
     this->m_Opt->StartTimer(FFTSELFEXEC);
     
+    
     ierr = this->ComputeForwardFFT(v); CHKERRQ(ierr);
     ierr = this->m_SpectralKernel.GaussianFilter(c); CHKERRQ(ierr);
     ierr = this->ComputeInverseFFT(bv); CHKERRQ(ierr);
@@ -588,6 +678,31 @@ PetscErrorCode DifferentiationSM::GaussianFilter(ScalarType* bv, const ScalarTyp
     PetscFunctionReturn(ierr);
 }
 
+PetscErrorCode DifferentiationSM::ComputeForwardFFT(ScaField* v) {
+    PetscErrorCode ierr = 0;
+    const ScalarType *pV = nullptr;
+    //ComplexType **pXHat = this->m_SpectralKernel.pXHat;
+    PetscFunctionBegin;
+        
+//    for (int i=0; i<NFFTTIMERS; ++i) timer[i] = 0;
+    
+    /*if (this->m_FFT->threshold > 0) {
+      ScalarType value;
+      VecNorm(v->m_X1, NORM_INFINITY, &value);
+      this->m_SpectralKernel.tol = value;
+      VecNorm(v->m_X2, NORM_INFINITY, &value);
+      this->m_SpectralKernel.tol = std::max(this->m_SpectralKernel.tol, std::abs(value));
+      VecNorm(v->m_X3, NORM_INFINITY, &value);
+      this->m_SpectralKernel.tol = std::max(this->m_SpectralKernel.tol, std::abs(value));
+      this->m_SpectralKernel.tol *= this->m_FFT->threshold;
+    }*/
+        
+    ierr = v->GetArrayRead(pV); CHKERRQ(ierr);
+    ierr = this->ComputeForwardFFT(pV); CHKERRQ(ierr);
+    ierr = v->RestoreArray(); CHKERRQ(ierr);
+    
+    PetscFunctionReturn(ierr);
+}
 PetscErrorCode DifferentiationSM::ComputeForwardFFT(VecField* v) {
     PetscErrorCode ierr = 0;
     const ScalarType *pV[3] = {nullptr, nullptr, nullptr};
@@ -627,6 +742,17 @@ PetscErrorCode DifferentiationSM::ComputeForwardFFT(const ScalarType* pV1, const
     PetscFunctionReturn(ierr);
 }
 
+PetscErrorCode DifferentiationSM::ComputeInverseFFT(ScaField *v) {
+    PetscErrorCode ierr = 0;
+    ScalarType *pV = nullptr;
+    PetscFunctionBegin;
+        
+    ierr = v->GetArrayWrite(pV); CHKERRQ(ierr);
+    ierr = this->ComputeInverseFFT(pV); CHKERRQ(ierr);
+    ierr = v->RestoreArray(); CHKERRQ(ierr);
+
+    PetscFunctionReturn(ierr);
+}
 PetscErrorCode DifferentiationSM::ComputeInverseFFT(VecField *v) {
     PetscErrorCode ierr = 0;
     ScalarType *pV[3] = {nullptr, nullptr, nullptr};

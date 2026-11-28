@@ -23,13 +23,13 @@
 
 namespace reg {
   
-using KernelUtils::SpacialKernelCallGPU;
+using KernelUtils::SpatialKernelCallGPU;
   
 PetscErrorCode TrajectoryKernel::RK2_Step1() {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
 
-  ierr = SpacialKernelCallGPU<RK2Kernel>(istart, isize,
+  ierr = SpatialKernelCallGPU<RK2Kernel>(istart, isize,
                                          pX[0], pX[1], pX[2],
                                          pV[0], pV[1], pV[2],
                                          ix[0], ix[1], ix[2],
@@ -44,7 +44,7 @@ PetscErrorCode TrajectoryKernel::RK2_Step2() {
   
   const ScalarType half = 0.5;
 
-  ierr = SpacialKernelCallGPU<RK2Kernel>(istart, isize,
+  ierr = SpatialKernelCallGPU<RK2Kernel>(istart, isize,
                                          pX[0], pX[1], pX[2],
                                          pV[0], pV[1], pV[2],
                                          pVx[0], pVx[1], pVx[2],
@@ -61,7 +61,7 @@ PetscErrorCode TrajectoryKernel::RK2_Step2_inplace() {
   
   const ScalarType half = 0.5;
 
-  ierr = SpacialKernelCallGPU<RK2Kernel>(istart, isize,
+  ierr = SpatialKernelCallGPU<RK2Kernel>(istart, isize,
                                          pV[0], pV[1], pV[2],
                                          pVx[0], pVx[1], pVx[2],
                                          ix[0], ix[1], ix[2],

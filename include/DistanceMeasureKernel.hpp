@@ -85,8 +85,8 @@ struct FinalConditionSL2 {
   
   PetscErrorCode ComputeFinalConditionAE();
   PetscErrorCode ComputeFinalConditionMaskAE();
-  PetscErrorCode ComputeFinalConditionIAE();
-  PetscErrorCode ComputeFinalConditionMaskIAE();
+  PetscErrorCode ComputeFinalConditionIAE(bool);
+  PetscErrorCode ComputeFinalConditionMaskIAE(bool);
 };
 
 struct FinalConditionNCC {
@@ -120,10 +120,10 @@ struct FinalConditionNCC {
   
   PetscErrorCode ComputeFinalConditionAE();
   PetscErrorCode ComputeFinalConditionMaskAE();
-  PetscErrorCode ComputeFinalConditionIAE();
-  PetscErrorCode ComputeFinalConditionMaskIAE();
+  PetscErrorCode ComputeFinalConditionIAE(bool);
+  PetscErrorCode ComputeFinalConditionMaskIAE(bool);
   PetscErrorCode ComputeInnerProductsFinalConditionAE();
-  PetscErrorCode ComputeInnerProductsFinalConditionIAE();
+  PetscErrorCode ComputeInnerProductsFinalConditionIAE(bool);
 };
 
 } // namespace DistanceMeasureKernel

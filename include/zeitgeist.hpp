@@ -13,10 +13,24 @@
 #define ZeitGeist_define(NAME) ZeitGeist& NAME ## _zg = ZeitGeist::zg(#NAME)
 #define ZeitGeist_tick(NAME) NAME ## _zg.Tick(#NAME)
 #define ZeitGeist_tock(NAME) NAME ## _zg.Tock(#NAME)
+#define ZeitGeist_diff(NAME) NAME ## _zg.Diff()
+#define ZeitGeist_ticktock(NAME, BLOCK) { \
+  ZeitGeist& NAME ## _zg = ZeitGeist::zg(#NAME); \
+  NAME ## _zg.Tick(#NAME); \
+  BLOCK; \
+  NAME ## _zg.Tock(#NAME); \
+}
 #else
 #define ZeitGeist_define(NAME) static ZeitGeist& NAME ## _zg = ZeitGeist::zg(#NAME)
 #define ZeitGeist_tick(NAME) NAME ## _zg.Tick()
 #define ZeitGeist_tock(NAME) NAME ## _zg.Tock()
+#define ZeitGeist_diff(NAME) NAME ## _zg.Diff()
+#define ZeitGeist_ticktock(NAME, BLOCK) { \
+  static ZeitGeist& NAME ## _zg = ZeitGeist::zg(#NAME); \
+  NAME ## _zg.Tick(); \
+  BLOCK; \
+  NAME ## _zg.Tock(); \
+}
 #endif
 #define ZeitGeist_inc(NAME) NAME ## _zg.Inc()
 #define ZeitGeist_add(NAME, I) NAME ## _zg.Inc(I)
@@ -25,10 +39,12 @@
 #define ZeitGeist_define(NAME)
 #define ZeitGeist_tick(NAME)
 #define ZeitGeist_tock(NAME)
+#define ZeitGeist_diff(NAME)
 #define ZeitGeist_inc(NAME)
 #define ZeitGeist_add(NAME, I)
 #define ZeitGeist_reset()
 #define ZeitGeist_name(NAME) NAME ## _zg
+#define ZeitGeist_ticktock(NAME, BLOCK) { BLOCK; }
 #endif
 //------------------------------------------------------------------------------
 class ZeitGeist {
@@ -87,6 +103,10 @@ public:
 #ifdef ZEITGEIST_DEV
     prefix.erase(prefix.size()-name.size()-1);
 #endif
+  }
+  inline int64_t Diff() {
+    gettimeofday(&tmp_tv, NULL);
+    return usec() - tick;
   }
   inline void Inc(int inc=1) {
     cnt+=inc;

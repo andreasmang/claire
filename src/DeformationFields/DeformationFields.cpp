@@ -401,6 +401,7 @@ PetscErrorCode DeformationFields::ComputeDetDefGrad() {
     this->m_Opt->m_Monitor.detdgradmin  = minddg;
     this->m_Opt->m_Monitor.detdgradmax  = maxddg;
     this->m_Opt->m_Monitor.detdgradmean = meanddg;
+    this->m_Opt->m_Monitor.detdgradcomputed = true;
 
     if (this->m_Opt->m_Verbosity > 1 && this->m_Opt->m_Monitor.detdgradenabled) {
         ss  << std::scientific << detstr << " : (min, mean, max)="
@@ -929,6 +930,7 @@ PetscErrorCode DeformationFields::ComputeDefGrad(bool write2file) {
     this->m_Opt->m_Monitor.detdgradmin  = minj;
     this->m_Opt->m_Monitor.detdgradmax  = maxj;
     this->m_Opt->m_Monitor.detdgradmean = meanj;
+    this->m_Opt->m_Monitor.detdgradcomputed = true;
 
     if (this->m_Opt->m_Verbosity > 1 || this->m_Opt->m_Monitor.detdgradenabled) {
         ss  << std::scientific << "det(grad(y)) : (min, mean, max)="
@@ -1767,9 +1769,6 @@ PetscErrorCode DeformationFields::ComputeDeformationMapSLRK4() {
     PetscFunctionReturn(ierr);
 }
 
-
-
-
 /********************************************************************
  * @brief compute displacement field
  *******************************************************************/
@@ -1814,10 +1813,19 @@ PetscErrorCode DeformationFields::ComputeDisplacementField(bool write2file) {
         }
     }
 
+    ext = this->m_Opt->m_FileNames.extension;
     if (write2file) {
-        ext = this->m_Opt->m_FileNames.extension;
         ierr = this->m_ReadWrite->Write(this->m_WorkVecField1, "displacement-field"+ext); CHKERRQ(ierr);
         ierr = this->m_ReadWrite->Write(this->m_WorkVecField2->m_X1, "displacement-field-norm"+ext); CHKERRQ(ierr);
+    }
+
+    if (this->m_Opt->m_ReadWriteFlags.divdeffield) {
+        reg::DbgMsg("divdeffield is enabled");
+        // compute the divergence of the displacement field
+        ierr = this->m_Differentiation->Divergence(this->m_WorkVecField2->m_X2, this->m_WorkVecField1); CHKERRQ(ierr);
+        // point-wise product of norm of displacement field and divergence of displacement field
+        ierr = VecPointwiseMult(this->m_WorkVecField2->m_X3, this->m_WorkVecField2->m_X1, this->m_WorkVecField2->m_X2); CHKERRQ(ierr);
+        ierr = this->m_ReadWrite->Write(this->m_WorkVecField2->m_X3, "div-displacement-field-norm"+ext); CHKERRQ(ierr);
     }
 
     this->m_Opt->Exit(__func__);

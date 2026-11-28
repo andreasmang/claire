@@ -52,9 +52,18 @@ int main(int argc, char **argv) {
     PetscFunctionBegin;
 
     // allocate class for controlling everything
+    // stops after --help/--version/--print-config (exit code 0) or for invalid options (error message,
+    // exit code 2)
     try {opt = new reg::BenchmarkOpt(argc, argv);}
     catch (std::bad_alloc& err) {
         ierr = reg::ThrowError(err); CHKERRQ(ierr);
+    } catch (const reg::OptionExit& e) {
+        ierr = reg::Finalize(); CHKERRQ(ierr);
+        return e.Code();
+    } catch (const reg::OptionError& e) {
+        reg::PrintOptionError(e);
+        ierr = reg::Finalize(); CHKERRQ(ierr);
+        return reg::kExitUsage;
     }
     ierr = opt->DoSetup(); CHKERRQ(ierr);
 

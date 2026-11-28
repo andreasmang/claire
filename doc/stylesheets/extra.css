@@ -1,0 +1,58 @@
+/* Colors (mkdocs.yml: primary and accent "custom"): Tufts Blue #3e8ede (brand.tufts.edu) for the
+   header and the buttons. Small text in Tufts Blue is hard to read on white (it.tufts.edu), so links
+   use a darker shade on white and a lighter one on the dark background. */
+:root {
+  --md-primary-fg-color: #3e8ede;
+  --md-primary-fg-color--light: #6aa9e8;
+  --md-primary-fg-color--dark: #2a6fb5;
+  --md-accent-fg-color: #2a6fb5;
+  --md-accent-fg-color--transparent: #3e8ede1a;
+}
+[data-md-color-scheme="default"] {
+  --md-typeset-a-color: #2a6fb5;
+}
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #79b0ea;
+  --md-accent-fg-color: #a3c9f2;
+  --md-accent-fg-color--transparent: #79b0ea1a;
+}
+
+/* Home page */
+.claire-hero {
+  text-align: center;
+  padding: 1.2rem 0 0.8rem;
+}
+.md-typeset .claire-mark {
+  display: block;
+  margin: 0 auto 0.4rem;
+}
+.claire-hero h1 {
+  font-size: 3rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  margin: 0 0 0.4rem;
+  color: var(--md-default-fg-color);
+}
+.claire-hero h1 .headerlink {
+  display: none;
+}
+.md-typeset .claire-tagline {
+  font-size: 1.1rem;
+  max-width: 38rem;
+  margin: 0 auto 1.4rem;
+  color: var(--md-default-fg-color--light);
+}
+.md-typeset .claire-hero .md-button {
+  margin: 0.2rem 0.3rem;
+}
+.md-typeset .md-button:not(.md-button--primary) {
+  color: var(--md-typeset-a-color);
+  border-color: var(--md-typeset-a-color);
+}
+.md-typeset .claire-figure img {
+  border-radius: 0.3rem;
+  box-shadow: var(--md-shadow-z2);
+}
+.md-typeset .claire-figure figcaption {
+  max-width: 44rem;
+}

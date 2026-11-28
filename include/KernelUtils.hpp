@@ -196,11 +196,48 @@ __global__ void SpectralReductionKernelGPU(ScalarType *res, real3 wave, real3 nx
     wave.x += i1;
     wave.y += i2;
     wave.z += i3;
+    
+    bool nyquist = false;
+    if (wave.x == nx.x/2) nyquist = true;
+    if (wave.y == nx.y/2) nyquist = true;
+    if (wave.z == nx.z/2) nyquist = true;
+    
+    //nyquist = false;
 
     ComputeWaveNumber(wave, nx);
     int i = GetLinearIndex(i1, i2, i3, nl);
     
-    value[threadIdx.x] = KernelFn::func(i, wave, args...);
+    value[threadIdx.x] = KernelFn::func(i, wave, nyquist, args...);
+  }
+
+  // start the tree reduction
+  __syncthreads();
+  LocalReductionSum<N/2>(value);
+  if (threadIdx.x == 0) { // final value write back
+    res[blockIdx.x + i2*gridDim.x + i1*gridDim.x*gridDim.y] = value[0];
+  }
+}
+
+/********************************************************************
+ * @brief GPU kernel function wrapper for reduction kernels
+ * this wrapper performs a reduction over all N threads in the block
+ *******************************************************************/
+template<int N, typename KernelFn, typename ... Args>
+__global__ void SpatialReductionKernelGPU(ScalarType *res, int3 p, int3 nl, Args ... args) {
+  int i3 = threadIdx.x + blockIdx.x*blockDim.x;
+  int i2 = blockIdx.y;
+  int i1 = blockIdx.z;
+  __shared__ ScalarType value[N];
+
+  value[threadIdx.x] = 0.0;
+  if (i3 < nl.z) { // execute kernel
+    p.x += i1;
+    p.y += i2;
+    p.z += i3;
+    
+    int i = GetLinearIndex(i1, i2, i3, nl);
+    
+    value[threadIdx.x] = KernelFn::func(i, p, args...);
   }
 
   // start the tree reduction
@@ -230,16 +267,23 @@ __global__ void SpectralKernelGPU(real3 wave, real3 nx, int3 nl, Args ... args) 
     wave.x += i1;
     wave.y += i2;
     wave.z += i3;
+    
+    bool nyquist = false;
+    if (wave.x == nx.x/2) nyquist = true;
+    if (wave.y == nx.y/2) nyquist = true;
+    if (wave.z == nx.z/2) nyquist = true;
+    
+    //nyquist = false;
 
     ComputeWaveNumber(wave, nx);
     int i = GetLinearIndex(i1, i2, i3, nl);
 
-    KernelFn::call(i, wave, args...);
+    KernelFn::call(i, wave, nyquist, args...);
   }
 }
 
 /********************************************************************
- * @brief GPU kernel function wrapper for spacial operators
+ * @brief GPU kernel function wrapper for Spatial operators
  * p: must be initialized with the offset of local subdomain
  * nx: absolute dimensions of the domain
  * nl: contains precomputed local domain sizes:
@@ -248,7 +292,7 @@ __global__ void SpectralKernelGPU(real3 wave, real3 nx, int3 nl, Args ... args) 
  *  nl.z = nl2      size of local pencil width in Z-Y-X order
  *******************************************************************/
 template<typename KernelFn, typename ... Args>
-__global__ void SpacialKernelGPU(int3 p, int3 nl, Args ... args) {
+__global__ void SpatialKernelGPU(int3 p, int3 nl, Args ... args) {
   int i3 = threadIdx.x + blockIdx.x*blockDim.x;
   int i2 = blockIdx.y;
   int i1 = blockIdx.z;
@@ -338,6 +382,7 @@ PetscErrorCode SpectralReductionKernelCallGPU(ScalarType &value, ScalarType *wor
   
   grid.y = nl[1];
   grid.z = nl[0];
+
   real3 wave, nx3;
   int3 nl3;
   wave.x = nstart[0]; wave.y = nstart[1]; wave.z = nstart[2];
@@ -367,16 +412,16 @@ PetscErrorCode SpectralReductionKernelCallGPU(ScalarType &value, ScalarType *wor
 }
 
 /********************************************************************
- * @brief Starts a GPU kernel for spacial operators
+ * @brief Starts a GPU kernel for Spatial operators
  * Note: Local index must not exceed $2^{31} - 1$
  *******************************************************************/
 template<typename KernelFn, typename ... Args>
-PetscErrorCode SpacialKernelCallGPU(IntType nstart[3], IntType nl[3], Args ... args) {
+PetscErrorCode SpatialKernelCallGPU(IntType nstart[3], IntType nl[3], Args ... args) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
 
-  ZeitGeist_define(KERNEL_SPACIAL);
-  ZeitGeist_tick(KERNEL_SPACIAL);
+  ZeitGeist_define(KERNEL_Spatial);
+  ZeitGeist_tick(KERNEL_Spatial);
 
   dim3 block, grid;
   if (nl[2] <= 1024 && nl[2] >= 32) {
@@ -395,12 +440,12 @@ PetscErrorCode SpacialKernelCallGPU(IntType nstart[3], IntType nl[3], Args ... a
   nl3.x = nl[0]; nl3.y = nl[1]*nl[2]; nl3.z = nl[2];
 
   if (nl[0]*nl[1]*nl[2] > 0) {
-    SpacialKernelGPU<KernelFn><<<grid, block>>>(p, nl3, args...);
+    SpatialKernelGPU<KernelFn><<<grid, block>>>(p, nl3, args...);
     ierr = cudaDeviceSynchronize(); CHKERRCUDA(ierr);
     ierr = cudaCheckKernelError(); CHKERRCUDA(ierr);
   }
   
-  ZeitGeist_tock(KERNEL_SPACIAL);
+  ZeitGeist_tock(KERNEL_Spatial);
 
   PetscFunctionReturn(ierr);
 }
@@ -505,6 +550,47 @@ PetscErrorCode ReductionKernelCallGPU(ScalarType &value, ScalarType *workspace, 
   PetscFunctionReturn(ierr);
 }
 
+template<typename KernelFn, typename ... Args>
+PetscErrorCode SpatialReductionKernelCallGPU(ScalarType &value, ScalarType *workspace, IntType nstart[3], IntType nl[3], Args ... args) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+
+  ZeitGeist_define(KERNEL_REDUCTION);
+  ZeitGeist_tick(KERNEL_REDUCTION);
+  
+  value = 0.;
+  
+  dim3 block, grid;
+  block.x = 128; // 128 threads per block
+  grid.x = (nl[2] + 127)/128;  // $\lceil nl_2 / 128 \rceil$
+  grid.y = nl[1];
+  grid.z = nl[0];
+  int3 p;
+  int3 nl3;
+  p.x = nstart[0]; p.y = nstart[1]; p.z = nstart[2];
+  nl3.x = nl[0]; nl3.y = nl[1]*nl[2]; nl3.z = nl[2];
+
+  if (nl[0]*nl[1]*nl[2] > 0) {
+    // execute the kernel and reduce over threads
+    SpatialReductionKernelGPU<128, KernelFn><<<grid, block>>>(workspace, p, nl3, args...);
+    ierr = cudaDeviceSynchronize(); CHKERRCUDA(ierr);
+    ierr = cudaCheckKernelError(); CHKERRCUDA(ierr);
+
+    // reduce over work array
+    ReductionSum<1024><<<1, 1024>>>(workspace, grid.x*grid.y*grid.z);
+    ierr = cudaDeviceSynchronize(); CHKERRCUDA(ierr);
+    ierr = cudaCheckKernelError(); CHKERRCUDA(ierr);
+
+    // copy result to cpu
+    ierr = cudaMemcpy(reinterpret_cast<void*>(&value), reinterpret_cast<void*>(workspace),
+                      sizeof(ScalarType), cudaMemcpyDeviceToHost); CHKERRCUDA(ierr);
+  }
+
+  ZeitGeist_tock(KERNEL_REDUCTION);
+  
+  PetscFunctionReturn(ierr);
+}
+
 #endif
 
 /********************************************************************
@@ -530,11 +616,16 @@ PetscErrorCode SpectralKernelCall(IntType nstart[3], IntType nx[3], IntType nl[3
               w.x = static_cast<IntType>(i1) + nstart[0];
               w.y = static_cast<IntType>(i2) + nstart[1];
               w.z = static_cast<IntType>(i3) + nstart[2];
+              
+              bool nyquist = false;
+              if (w.x == nx3.x/2) nyquist = true;
+              if (w.y == nx3.y/2) nyquist = true;
+              if (w.z == nx3.z/2) nyquist = true;
 
               ComputeWaveNumber(w, nx3);
               int i = GetLinearIndex(i1, i2, i3, nl3);
 
-              KernelFn::call(i, w, args...);
+              KernelFn::call(i, w, nyquist, args...);
           }
       }
   }
@@ -543,11 +634,11 @@ PetscErrorCode SpectralKernelCall(IntType nstart[3], IntType nx[3], IntType nl[3
 }
 
 /********************************************************************
- * @brief Starts a CPU kernel for spacial operators
+ * @brief Starts a CPU kernel for Spatial operators
  * Note: Local index must not exceed $2^{31} - 1$
  *******************************************************************/
 template<typename KernelFn, typename ... Args>
-PetscErrorCode SpacialKernelCall(IntType nstart[3], IntType nl[3], Args ... args) {
+PetscErrorCode SpatialKernelCall(IntType nstart[3], IntType nl[3], Args ... args) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
 
