@@ -178,6 +178,77 @@ static void PrintOptionWarnings(const OptionTable& table, const std::string& pro
     fflush(stderr);
 }
 
+/********************************************************************
+ * @brief the value of --preconditioner for a preconditioner type and a
+ * Hessian matvec (e.g., none after --hessian identity)
+ *******************************************************************/
+static std::string PreconditionerName(PrecondMeth pct, HessianMatVecType mvt) {
+    if (pct == INVREG && mvt == H0MATVEC) return "h0invreg";
+    if (pct == TWOLEVEL) return "two-level";
+    if (pct == H0) return "h0";
+    if (pct == H0MG) return "h0mg";
+    if (pct == SYMMG) return "symmg";
+    if (pct == NOPC && mvt == PRECONDMATVECSYM) return "syminv";
+    if (pct == NOPC && mvt == H0MATVEC) return "symh0mg";
+    if (pct == NOPC) return "none";
+    return "invreg";
+}
+
+/********************************************************************
+ * @brief warns (rank 0, stderr) about options of the preconditioners
+ * that the selected preconditioner does not read (previously ignored
+ * silently: e.g., --pc-beta-min with the default invreg, or
+ * --pc-two-level-rtol-factor, which only the H0 preconditioners read,
+ * with two-level)
+ *******************************************************************/
+static void PrintPreconditionerWarnings(const OptionTable& table, const std::string& pc) {
+    struct PcOption { const char* name; std::vector<std::string> readers; };
+    const PcOption options[] = {
+        {"--pc-max-iter",               {"h0", "h0mg", "symmg", "two-level"}},
+        {"--pc-two-level-rtol-factor",  {"h0", "h0mg", "symmg"}},
+        {"--pc-two-level-rtol-post",    {"h0mg"}},
+        {"--pc-beta-min",               {"h0", "h0mg"}},
+        {"--pc-h0-init",                {"h0", "h0mg"}},
+        {"--pc-solver",                 {"two-level"}},
+        {"--pc-rtol-factor",            {"two-level"}},
+        {"--pc-reestimate-eigenvalues", {"two-level"}},
+        {"--monitor-pc-solver",         {"two-level"}},
+    };
+    int rank = 0;
+    MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+    if (rank != 0) return;
+    for (const PcOption& o : options) {
+        if (!table.Given(o.name)) continue;
+        if (std::find(o.readers.begin(), o.readers.end(), pc) != o.readers.end()) continue;
+        std::string readers;
+        for (const std::string& r : o.readers) {
+#ifdef REG_HAS_CUDA
+            if (r == "two-level") continue;  // not available in the GPU build
+#endif
+            readers += (readers.empty() ? "" : ", ") + r;
+        }
+        if (readers.empty()) {
+            fprintf(stderr, "warning: %s has no effect in the GPU build (only --preconditioner two-level "
+                            "reads it)\n", o.name);
+        } else {
+            fprintf(stderr, "warning: %s has no effect with --preconditioner %s (read by %s)\n",
+                    o.name, pc.c_str(), readers.c_str());
+        }
+    }
+    fflush(stderr);
+}
+
+/********************************************************************
+ * @brief prints a warning (rank 0, stderr)
+ *******************************************************************/
+static void Warn(const std::string& msg) {
+    int rank = 0;
+    MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+    if (rank != 0) return;
+    fprintf(stderr, "warning: %s\n", msg.c_str());
+    fflush(stderr);
+}
+
 static bool IsDirectory(const std::string& path) {
     struct stat st;
     return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
@@ -202,7 +273,7 @@ void RegOpt::RegisterGridOptions(OptionTable& t) {
 
 void RegOpt::RegisterParallelOptions(OptionTable& t) {
     t.Grid("--mpi-grid", "<int>x<int>", "distribution of the MPI tasks (cartesian grid); 2x4 gives\n"
-           "blocks of size (nx1/2, nx2/4, nx3)", {1, 2},
+           "blocks of size (nx1/2, nx2/4, nx3); no effect on the GPU (slabs along x1)", {1, 2},
            [this](const std::vector<long>& v) {
                for (int i = 0; i < 2; ++i) this->m_CartGridDims[i] = static_cast<int>(v.size() == 1 ? v[0] : v[i]);
            },
@@ -216,7 +287,7 @@ void RegOpt::RegisterPDESolverOptions(OptionTable& t, bool rk2a) {
     std::vector<OptionTable::ChoiceValue> solvers = {
         {"semi-lagrangian", "semi-Lagrangian method (unconditionally stable)",
                                                            [this]() { this->m_PDESolver.type = SL; }, {"sl"}},
-        {"rk2",             "rk2 time integrator (conditionally stable)",
+        {"rk2",             "rk2 time integrator (conditionally stable; claire: not available on the GPU)",
                                                            [this]() { this->m_PDESolver.type = RK2; }, {}},
     };
     if (rk2a) {
@@ -292,7 +363,7 @@ void RegOpt::RegisterOptMethodOptions(OptionTable& t) {
                               : this->m_OptPara.method == FULLNEWTON ? "full" : "gauss-newton";
     t.Choice("--hessian", "Hessian of the Newton method", {
         {"gauss-newton", "Gauss-Newton approximation",  newton(GAUSSNEWTON), {"gn"}},
-        {"full",         "full Hessian",                newton(FULLNEWTON), {"fn", "full-newton"}},
+        {"full",         "full Hessian (not available on the GPU)", newton(FULLNEWTON), {"fn", "full-newton"}},
         {"identity",     "identity, i.e., steepest descent (no preconditioner;\nthe old -precond none)",
          [this]() {
              this->m_KrylovMethod.matvectype = IDENTITY;
@@ -355,7 +426,7 @@ void RegOpt::RegisterOutputOptions(OptionTable& t) {
 
 void RegOpt::RegisterSmoothingOptions(OptionTable& t) {
     t.Value("--sigma", "<dbl>[x<dbl>x<dbl>]", "width of the Gaussian smoothing of the input images (in voxels;\n"
-            "one value for all directions)",
+            "one value for all directions; images from files, not with\n--scale-continuation)",
             [this](const std::string& v) {
                 const std::vector<double> s = OptionTable::ParseRealGrid("--sigma", v);
                 if (s.size() != 1 && s.size() != 3) throw OptionError("--sigma expects one or three values, got " + v);
@@ -369,7 +440,7 @@ void RegOpt::RegisterSmoothingOptions(OptionTable& t) {
                 std::string s = OptionTable::FormatReal(this->m_Sigma[0], 6);
                 for (int i = 1; i < 3; ++i) s += "x" + OptionTable::FormatReal(this->m_Sigma[i], 6);
                 return s;
-            }).Deprecated("-sigma");
+            }).Deprecated("-sigma").SettingIfGiven();   // claire warns if it has no effect (e.g., --synthetic)
     t.Flag("--no-smoothing", [this]() { this->m_RegFlags.applysmoothing = false; }, "do not smooth the input images")
         .Negatable([this]() { this->m_RegFlags.applysmoothing = true; }).Deprecated("-disablesmoothing");
 }
@@ -378,7 +449,7 @@ void RegOpt::RegisterJacobianOptions(OptionTable& t) {
     t.Flag("--jacobian-of-inverse", &this->m_RegFlags.invdefgrad, "det(grad(y)) of the inverse map (mean 1; see\n"
            "doc/README-RUNME.md)").Deprecated("-invdefgrad");
     t.Flag("--jacobian-from-displacement", &this->m_RegFlags.detdefgradfromdeffield,
-           "compute det(grad(y)) from the displacement field").Deprecated("-detdefgradfromdeffield");
+           "compute det(grad(y)) from the displacement field (not available\non the GPU)").Deprecated("-detdefgradfromdeffield");
 }
 
 void RegOpt::RegisterVerbosityOptions(OptionTable& t) {
@@ -509,7 +580,7 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
     this->RegisterVelocityOptions(t);
     this->RegisterSmoothingOptions(t);
     t.Flag("--no-rescaling", [this]() { this->m_RegFlags.applyrescaling = false; },
-           "do not rescale the image intensities to [0,1]")
+           "do not rescale the image intensities to [0,1] (images from\nfiles)")
         .Negatable([this]() { this->m_RegFlags.applyrescaling = true; }).Deprecated("-disablerescaling");
     t.Flag("--probability-maps", &this->m_RegFlags.registerprobmaps,
            "the images are probability maps (the components sum to one)").Deprecated("-probmaps");
@@ -536,7 +607,7 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
                                                                                    {}, "-deftemplate", ""},
         {"jacobian",             "det(grad(y)) (see --jacobian-of-inverse)", [w]() { w->detdefgrad = true; },
                                                                                    {"detdefgrad"}, "-detdefgrad", ""},
-        {"deformation-gradient", "deformation gradient (one file per component)", [w]() { w->defgrad = true; },
+        {"deformation-gradient", "deformation gradient (one file per component; not\navailable on the GPU)", [w]() { w->defgrad = true; },
                                                                                    {"defgrad"}, "-defgrad", ""},
         {"deformation-map",      "deformation map y",                      [w]() { w->defmap = true; },
                                                                                    {"defmap"}, "-defmap", ""},
@@ -608,12 +679,12 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
     t.Section("regularization and distance measure");
     this->RegisterRegularizationOptions(t);
     this->RegisterDistanceOptions(t);
-    auto diff = [](DifferentiationType d) { return d == FINITE ? "finite" : d == MIXED ? "mixed" : "spectral"; };
-    t.Choice("--regularization-differentiation", "differentiation in the regularization operator", {
-        {"spectral", "spectral",                                         [this]() { this->m_Diff.diffReg = SPECTRAL; }, {}},
-        {"finite",   "finite differences",                               [this]() { this->m_Diff.diffReg = FINITE; }, {}},
-        {"mixed",    "finite differences for first order, else spectral", [this]() { this->m_Diff.diffReg = MIXED; }, {}},
-    }).Default(diff(this->m_Diff.diffReg)).Deprecated("-diffreg");
+    // removed: the regularization operators and their inverses are always spectral; finite
+    // differences only for the first-order operators (--pde-differentiation finite)
+    const std::string spectralreg = "the regularization operators are spectral; finite differences for "
+                                    "the first-order operators: --pde-differentiation finite";
+    t.Removed("--regularization-differentiation", 1, spectralreg);
+    t.NoEffect("-diffreg", 1, spectralreg);
 
     // ------------------------------------------------------------------ regularization parameter
     t.Section("choice of the regularization parameter");
@@ -680,12 +751,13 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
     t.Real("--newton-atol", &this->m_OptPara.tol[0], "absolute gradient tolerance (stop if ||g|| is smaller)")
         .AtLeast(0).Deprecated("-gabs");
     t.Value("--newton-max-iter", "<int>[x<int>...]", "maximum number of Newton iterations (one value per level\n"
-            "with --grid-continuation)",
+            "with --grid-continuation, which is not available on the GPU)",
             [this](const std::string& v) {
                 const std::vector<long> n = OptionTable::ParseGrid("--newton-max-iter", v);
                 this->m_GridCont.maxit.clear();
                 if (n.size() > 1) for (long ni : n) this->m_GridCont.maxit.push_back(static_cast<int>(ni));
                 this->m_OptPara.maxiter = static_cast<int>(n[0]);
+                this->m_OptPara.maxiterset = true;   // reaching it counts as converged
             },
             [this]() {
                 if (this->m_GridCont.maxit.empty()) return std::to_string(this->m_OptPara.maxiter);
@@ -694,21 +766,22 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
                     s += (i ? "x" : "") + std::to_string(this->m_GridCont.maxit[i]);
                 }
                 return s;
-            }).Deprecated("-maxit").Common();
+            }).Deprecated("-maxit").Common().SettingIfGiven();   // a config file must not set the limit
     t.Choice("--stopping-criterion", "stopping criterion of the Newton method", {
         {"gradient",                  "relative gradient (--newton-rtol)",
                                       [this]() { this->m_OptPara.stopcond = GRAD; }, {"0"}},
         {"gradient-update-objective", "gradient, update and objective",
                                       [this]() { this->m_OptPara.stopcond = GRADOBJ; }, {"1"}},
     }).Default(this->m_OptPara.stopcond == GRADOBJ ? "gradient-update-objective" : "gradient").Deprecated("-stopcond");
+    // owarmijo (the orthant-wise Armijo line search of TAO, for L1 problems) was removed in 12/2026:
+    // on the synthetic problem, every step was 0.1, and the line search stalled after 43 iterations
     struct GlItem { const char* value; const char* help; GlobalMethType method; };
     const GlItem gls[] = {
         {"none",        "no globalization",                              NOGM},
         {"armijo",      "Armijo line search",                            ARMIJOLS},
-        {"owarmijo",    "Armijo line search (orthant-wise)",             OWARMIJOLS},
         {"morethuente", "More-Thuente line search",                      MTLS},
         {"gpcg",        "gradient projection, conjugate gradient method", GPCGLS},
-        {"ipm",         "interior point method",                         IPMLS},
+        {"ipm",         "interior point method (not available)",         IPMLS},
     };
     std::vector<OptionTable::ChoiceValue> glvalues;
     std::string glcurrent;
@@ -721,7 +794,7 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
         .Deprecated("-globalization");
     t.Choice("--gradient-type", "gradient", {
         {"l2",      "L2 gradient",                                  [this]() { this->m_OptPara.gradtype = L2GRAD; }, {"default"}},
-        {"sobolev", "Sobolev gradient (no preconditioner; identity Hessian)",
+        {"sobolev", "Sobolev gradient (not available until it is fixed)",
                                                                     [this]() { this->m_OptPara.gradtype = SGRAD; }, {}},
     }).Default(this->m_OptPara.gradtype == SGRAD ? "sobolev" : "l2").Deprecated("-grad");
     auto preset = [this](SolveType type) {
@@ -740,8 +813,13 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
     });
     t.Real("--presolve-rtol", &this->m_OptPara.presolvetol[2], "relative gradient tolerance of the presolve\n"
            "(continuation)").AtLeast(0).Deprecated("-presolvetol");
-    t.Int("--presolve-max-iter", &this->m_OptPara.presolvemaxit, "maximum number of Newton iterations of the presolve")
-        .Deprecated("-presolvemaxit");
+    t.Value("--presolve-max-iter", "<int>", "maximum number of Newton iterations of the presolve",
+            [this](const std::string& v) {
+                this->m_OptPara.presolvemaxit = static_cast<int>(OptionTable::ParseLong("--presolve-max-iter", v));
+                this->m_OptPara.maxiterset = true;   // reaching it counts as converged
+            },
+            [this]() { return std::to_string(this->m_OptPara.presolvemaxit); }).Deprecated("-presolvemaxit")
+        .SettingIfGiven();   // a config file must not set the limit
     t.Int("--presolve-krylov-max-iter", &this->m_KrylovMethod.premaxiter,
           "maximum number of Krylov iterations of the presolve").Deprecated("-prekrylovmaxit");
     t.Flag("--initial-gradient-step", [this]() { this->m_OptPara.usezeroinitialguess = false; },
@@ -796,21 +874,11 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
             this->m_KrylovMethod.matvectype = matvec;
         };
     };
-    std::string pccur = "invreg";
-    const PrecondMeth pct = this->m_KrylovMethod.pctype;
-    const HessianMatVecType mvt = this->m_KrylovMethod.matvectype;
-    if (pct == INVREG && mvt == H0MATVEC) pccur = "h0invreg";
-    else if (pct == TWOLEVEL) pccur = "two-level";
-    else if (pct == H0) pccur = "h0";
-    else if (pct == H0MG) pccur = "h0mg";
-    else if (pct == SYMMG) pccur = "symmg";
-    else if (pct == NOPC && mvt == PRECONDMATVECSYM) pccur = "syminv";
-    else if (pct == NOPC && mvt == H0MATVEC) pccur = "symh0mg";
-    else if (pct == NOPC) pccur = "none";
+    const std::string pccur = PreconditionerName(this->m_KrylovMethod.pctype, this->m_KrylovMethod.matvectype);
     t.Choice("--preconditioner", "preconditioner of the Krylov method", {
         {"invreg",    "inverse of the regularization operator",            pc(INVREG, DEFAULTMATVEC), {}},
         {"h0invreg",  "inverse of the regularization operator (H0 matvec)", pc(INVREG, H0MATVEC), {}},
-        {"two-level", "two-level preconditioner",
+        {"two-level", "two-level preconditioner (experimental; not available\nin the GPU build)",
          [this]() {
              this->m_KrylovMethod.pctype = TWOLEVEL;
              this->m_KrylovMethod.matvectype = PRECONDMATVECSYM;
@@ -833,30 +901,35 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
         }
         return OptionTable::LegacyForm{{"--preconditioner", v}, "--preconditioner", ""};
     });
-    t.Choice("--pc-solver", "solver for the preconditioner (two-level)", pcsolvervalues).Default(pccurrent)
-        .Deprecated("-pcsolver");
-    t.Int("--pc-max-iter", &this->m_KrylovMethod.pcmaxit, "maximum number of iterations of the preconditioner solver\n"
-          "(chebyshev, fpcg, fgmres)").AtLeast(1).Deprecated("-pcsolvermaxit");
-    t.Real("--pc-rtol-factor", &this->m_KrylovMethod.pctolscale, "tolerance of the preconditioner solve = factor x Krylov\n"
-           "tolerance (pcg, gmres); in [0, 1)").AtLeast(0).Deprecated("-pctolscale");
-    t.Real("--pc-two-level-rtol-factor", &this->m_KrylovMethod.pctolint[0], "the same for the two-level preconditioner")
-        .AtLeast(0).Deprecated("-pctolint");
+    // the options of the preconditioners: each is read only by some of them (claire warns otherwise,
+    // see PrintPreconditionerWarnings), so --print-config writes them only if given (a config file
+    // written for the default preconditioner would otherwise give these warnings)
+    t.Choice("--pc-solver", "solver of the two-level preconditioner", pcsolvervalues).Default(pccurrent)
+        .Deprecated("-pcsolver").SettingIfGiven();
+    t.Int("--pc-max-iter", &this->m_KrylovMethod.pcmaxit, "maximum number of iterations of the preconditioner solve\n"
+          "(h0, h0mg, symmg, two-level)").AtLeast(1).Deprecated("-pcsolvermaxit").SettingIfGiven();
+    t.Real("--pc-rtol-factor", &this->m_KrylovMethod.pctolscale, "tolerance of the two-level solve = factor x Krylov\n"
+           "tolerance (with --krylov-method pcg or gmres); in [0, 1)").AtLeast(0).Deprecated("-pctolscale")
+        .SettingIfGiven();
+    t.Real("--pc-two-level-rtol-factor", &this->m_KrylovMethod.pctolint[0], "tolerance of the H0 solve = factor x Krylov\n"
+           "tolerance (h0, h0mg, symmg; not two-level)").AtLeast(0).Deprecated("-pctolint").SettingIfGiven();
     t.Real("--pc-two-level-rtol-post", &this->m_KrylovMethod.pctolint[2],
-           "relative tolerance after the two-level correction").AtLeast(0).Deprecated("-pctolintpost");
+           "relative tolerance of the fine-grid solve after the\ncoarse-grid correction (h0mg)").AtLeast(0)
+        .Deprecated("-pctolintpost").SettingIfGiven();
     t.NoEffect("-pctolintpre", 1);
-    t.Real("--pc-beta-min", &this->m_RegNorm.beta[3], "smallest beta of the preconditioner: it uses max(--beta, this)")
-        .AtLeast(0).Deprecated("-pcbeta");
-    t.Choice("--pc-h0-init", "initialization of the H0 preconditioners", {
+    t.Real("--pc-beta-min", &this->m_RegNorm.beta[3], "smallest beta of the H0 preconditioners (h0, h0mg):\n"
+           "they use max(--beta, this)").AtLeast(0).Deprecated("-pcbeta").SettingIfGiven();
+    t.Choice("--pc-h0-init", "initialization of the H0 preconditioners (h0, h0mg)", {
         {"m0", "template image", [this]() { this->m_KrylovMethod.h0init = INITM0; }, {}},
         {"m1", "deformed template image", [this]() { this->m_KrylovMethod.h0init = INITM1; }, {}},
-    }).Default(this->m_KrylovMethod.h0init == INITM1 ? "m1" : "m0").Deprecated("-pch0init");
-    t.Choice("--pc-reestimate-eigenvalues", "re-estimate the eigenvalues of the Hessian (chebyshev)", {
+    }).Default(this->m_KrylovMethod.h0init == INITM1 ? "m1" : "m0").Deprecated("-pch0init").SettingIfGiven();
+    t.Choice("--pc-reestimate-eigenvalues", "re-estimate the eigenvalues of the Hessian (two-level\nwith chebyshev)", {
         {"newton", "every Newton iteration", [this]() { this->m_KrylovMethod.reesteigvals = 2; }, {}},
         {"krylov", "every Krylov iteration", [this]() { this->m_KrylovMethod.reesteigvals = 1; }, {}},
     }).Default(this->m_KrylovMethod.reesteigvals == 2 ? "newton" : this->m_KrylovMethod.reesteigvals == 1 ? "krylov" : "")
-      .Deprecated("-reesteigvals");
-    t.Flag("--monitor-pc-solver", &this->m_KrylovMethod.monitorpcsolver, "print the convergence of the preconditioner\n"
-           "solver").Deprecated("-monitorpcsolver");
+      .Deprecated("-reesteigvals").SettingIfGiven();
+    t.Flag("--monitor-pc-solver", &this->m_KrylovMethod.monitorpcsolver, "print the convergence of the two-level\n"
+           "solve").Deprecated("-monitorpcsolver");
     t.NoEffect("-hessshift", 1);
     t.NoEffect("-gridscale", 1);
 
@@ -865,14 +938,21 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
     this->RegisterGridOptions(t);
     this->RegisterPDESolverOptions(t);
     t.Int("--rk-order", &this->m_PDESolver.rkorder, "order of the Runge-Kutta method for the characteristics\n"
-          "(semi-Lagrangian method)").OneOf({2, 4}).Deprecated("-rkorder");
-    t.Choice("--pde-differentiation", "differentiation in the transport equations", {
-        {"spectral", "spectral",           [this]() { this->m_Diff.diffPDE = SPECTRAL; }, {}},
-        {"finite",   "finite differences", [this]() { this->m_Diff.diffPDE = FINITE; }, {}},
-    }).Default(this->m_Diff.diffPDE == FINITE ? "finite" : "spectral").Deprecated("-diffpde");
+          "(semi-Lagrangian method; 4 is not available on the GPU)").OneOf({2, 4}).Deprecated("-rkorder");
+    t.Choice("--pde-differentiation", "differentiation of the first-order operators of the transport\n"
+             "equations (the gradients of the images, div(v)); the regularization operators, their\n"
+             "inverses and det(grad(y)) are spectral", {
+        {"spectral",        "spectral",                                   [this]() { this->m_Diff.diffPDE = SPECTRAL; }, {}},
+        {"finite",          "finite differences (gradients, divergence)", [this]() { this->m_Diff.diffPDE = FINITE; }, {}},
+        {"finite-gradient", "finite differences for the gradients; div(v) spectral (consistent\n"
+                            "with the spectral penalty on div(v) of h1-seminorm-div)",
+                            [this]() { this->m_Diff.diffPDE = FINITEGRADIENT; }, {}},
+    }).Default(this->m_Diff.diffPDE == FINITE ? "finite"
+               : this->m_Diff.diffPDE == FINITEGRADIENT ? "finite-gradient" : "spectral").Deprecated("-diffpde");
     t.Flag("--fast-pde", &this->m_PDESolver.fastpde, "approximate incremental state equation (cheaper Hessian\n"
            "matvec)").Deprecated("-fastpde");
-    t.Flag("--fast-leray", &this->m_Diff.fastLeray, "fast Leray projection (with --pde-differentiation finite)")
+    t.Flag("--fast-leray", &this->m_Diff.fastLeray, "Leray projection with finite differences (with\n"
+           "--pde-differentiation finite and h1-seminorm-div)")
         .Deprecated("-fastleray");
     t.Flag("--precompute-state-gradient", &this->m_Mem.savestategrad, "keep the gradient of the state in memory\n"
            "(memory: nc*nx*nt*3)").Deprecated("-savestategrad");
@@ -892,7 +972,7 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
             "3: incompressible velocity)",
             [this](const std::string& v) {
                 const long id = OptionTable::ParseLong("--synthetic", v);
-                if (id < 0) throw OptionError("--synthetic must be at least 0, got " + v);
+                if (id < 0 || id > 5) throw OptionError("--synthetic must be 0, 1, ..., 5, got " + v);
                 this->m_RegFlags.synprobid = static_cast<int>(id);
                 this->m_RegFlags.runsynprob = true;
             },
@@ -941,7 +1021,56 @@ PetscErrorCode RegOpt::ApplyClaireOptions(const OptionTable& table) {
     if (this->m_GridCont.enabled) {
         throw OptionError("--grid-continuation is not available in the GPU build");
     }
+    // the semi-Lagrangian solver has no incremental adjoint equation of the full Newton Hessian
+    // (previously an internal error in the first Hessian matvec: "PDE solver not implemented")
+    if (this->m_OptPara.method == FULLNEWTON) {
+        throw OptionError("--hessian full is not available in the GPU build; use gauss-newton (the default)");
+    }
+    // the GPU build computes the characteristics with RK2 only (previously --rk-order 4 computed no
+    // trajectory at all); the deformation gradient and det(grad(y)) from the displacement are
+    // computed on the CPU only (previously a CUDA error or a segmentation fault)
+    if (this->m_PDESolver.rkorder == 4) {
+        throw OptionError("--rk-order 4 is not available in the GPU build");
+    }
+    // the RK2 transport runs, but the solver does not converge (the line search stalls at the
+    // same point with 4 to 64 time steps; on the brains in doc/data, the gradient grows by a
+    // factor of 11 in the first step); previously it stopped with a CUDA error
+    if (this->m_PDESolver.type == RK2) {
+        throw OptionError("--pde-solver rk2 is not available in the GPU build; use semi-lagrangian (the default)");
+    }
+    if (this->m_ReadWriteFlags.defgrad) {
+        throw OptionError("--save deformation-gradient is not available in the GPU build");
+    }
+    if (this->m_RegFlags.detdefgradfromdeffield) {
+        throw OptionError("--jacobian-from-displacement is not available in the GPU build");
+    }
+    // the two-level preconditioner (experimental) does not work in the GPU build: with
+    // --pc-solver chebyshev, claire stopped with a segmentation fault; with the other solvers,
+    // the Krylov method stopped at its iteration limit (about 50 iterations per Newton step) and the
+    // line search stalled (synthetic problem, 32^3: not converged); the code is kept until it is fixed
+    if (this->m_KrylovMethod.pctype == TWOLEVEL) {
+        throw OptionError("--preconditioner two-level is not available in the GPU build");
+    }
+    // the GPU build splits the grid along x1 into slabs (one per rank); previously ignored silently
+    if (table.Given("--mpi-grid")) {
+        Warn("--mpi-grid has no effect in the GPU build (the ranks split the grid along x1)");
+    }
 #endif
+    // TAO has no line search 'ipm' (previously an error of PETSc: "Unable to find requested
+    // TaoLineSearch type ipm")
+    if (this->m_OptPara.glmethod == IPMLS) {
+        throw OptionError("--globalization ipm is not available (PETSc has no such line search)");
+    }
+    // the Sobolev gradient (with the identity Hessian, see below) does not register the images: with
+    // h1-seminorm(-div) or h1-norm, the line search stalls after 2 iterations (relative mismatch 0.96,
+    // synthetic problem); with h2-seminorm, and on NIREP na02, the relative gradient drops below the
+    // tolerance at once, and the solver stops as converged (relative mismatch 0.99 and 0.9997).
+    // Probably, the line search and the stopping test of TAO treat it as an L2 gradient (not verified).
+    // The code is kept until it is fixed.
+    if (this->m_OptPara.gradtype == SGRAD) {
+        throw OptionError("--gradient-type sobolev is not available until it is fixed (it does not "
+                          "register the images)");
+    }
 
     // the identity Hessian and the Sobolev gradient use no preconditioner
     if (table.Current("--hessian") == "identity" || this->m_OptPara.gradtype == SGRAD) {
@@ -960,6 +1089,38 @@ PetscErrorCode RegOpt::ApplyClaireOptions(const OptionTable& table) {
             this->m_SolveType = FAST_AGG;
         }
         ierr = this->SetPresetParameters(); CHKERRQ(ierr);
+    }
+
+    PrintPreconditionerWarnings(table, PreconditionerName(this->m_KrylovMethod.pctype,
+                                                          this->m_KrylovMethod.matvectype));
+
+    // options without effect with the other options (previously ignored silently)
+    if (this->m_RegFlags.runsynprob) {
+        // only images from files are smoothed and rescaled (CLAIREInterface::SetupSolver)
+        if (table.Given("--sigma")) {
+            Warn("--sigma has no effect with --synthetic (the synthetic images are not smoothed)");
+        }
+        if (!this->m_RegFlags.applysmoothing) {
+            Warn("--no-smoothing has no effect with --synthetic (the synthetic images are not smoothed)");
+        }
+        if (!this->m_RegFlags.applyrescaling) {
+            Warn("--no-rescaling has no effect with --synthetic (the synthetic images are not rescaled)");
+        }
+    } else if (this->m_ScaleCont.enabled) {
+        // the scale continuation smooths the images with its own widths at every level
+        // (CLAIREInterface::RunSolverScaleCont)
+        if (table.Given("--sigma")) {
+            Warn("--sigma has no effect with --scale-continuation (it smooths with sigma 32, 16, 8, 4, 2, 1)");
+        }
+        if (!this->m_RegFlags.applysmoothing) {
+            Warn("--no-smoothing has no effect with --scale-continuation (it always smooths the images)");
+        }
+    }
+    // only the projection of h1-seminorm-div reads --fast-leray, with finite differences
+    // (CLAIREDivReg::ApplyProjection)
+    if (this->m_Diff.fastLeray && !(this->m_Diff.diffPDE == FINITE && this->m_RegModel == RELAXEDSTOKES)) {
+        Warn("--fast-leray has no effect (it needs --pde-differentiation finite and --regularization "
+             "h1-seminorm-div, the default)");
     }
 
     PetscFunctionReturn(ierr);

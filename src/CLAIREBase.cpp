@@ -347,7 +347,7 @@ PetscErrorCode CLAIREBase::ClearMemory() {
 
 
 /********************************************************************
- * @brief set read write operator
+ * @brief does nothing (called by CLAIREStokes)
  *******************************************************************/
 PetscErrorCode CLAIREBase::SetupSpectralData() {
     PetscErrorCode ierr = 0;
@@ -528,7 +528,7 @@ PetscErrorCode CLAIREBase::GetTemplateImage(Vec& mT) {
 
 
 /********************************************************************
- * @brief get template image (i.e., the image to be registered)
+ * @brief get the mask (a null pointer if none is set)
  *******************************************************************/
 PetscErrorCode CLAIREBase::GetMask(Vec& mask) {
     PetscErrorCode ierr = 0;
@@ -641,7 +641,7 @@ PetscErrorCode CLAIREBase::SetAuxVariable(Vec q) {
 
 
 /********************************************************************
- * @brief set auxilary variable
+ * @brief set the cell density (wraps c; not copied)
  *******************************************************************/
 PetscErrorCode CLAIREBase::SetCellDensity(Vec c) {
     PetscErrorCode ierr;
@@ -666,7 +666,8 @@ PetscErrorCode CLAIREBase::SetCellDensity(Vec c) {
 
 
 /********************************************************************
- * @brief set velocity field
+ * @brief set the incremental velocity field (the pointer: not copied, and
+ * not freed by this class)
  *******************************************************************/
 PetscErrorCode CLAIREBase::SetIncControlVariable(VecField* v) {
     PetscErrorCode ierr = 0;
@@ -692,7 +693,7 @@ PetscErrorCode CLAIREBase::SetIncControlVariable(VecField* v) {
 
 
 /********************************************************************
- * @brief set velocity field
+ * @brief copy the velocity field to v
  *******************************************************************/
 PetscErrorCode CLAIREBase::GetControlVariable(VecField*& v) {
     PetscErrorCode ierr = 0;
@@ -715,7 +716,9 @@ PetscErrorCode CLAIREBase::GetControlVariable(VecField*& v) {
 
 
 /********************************************************************
- * @brief set velocity field
+ * @brief initial velocity: zero, or (--initial-gradient-step) one step along
+ * the negative gradient at zero; not used (CLAIRE::InitializeOptimization
+ * computes the initial guess)
  *******************************************************************/
 PetscErrorCode CLAIREBase::ComputeInitialGuess() {
     PetscErrorCode ierr = 0;
@@ -1062,10 +1065,20 @@ PetscErrorCode CLAIREBase::SetupTransportProblem() {
           ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
           ierr = this->m_TransportProblem->SetDifferentiation(this->m_DifferentiationFD); CHKERRQ(ierr);
           break;
+        case FINITEGRADIENT:
+          // finite differences for the gradients of the images; div(v) spectral: the penalty
+          // on div(v) of h1-seminorm-div is spectral, and finite differences give a velocity
+          // that is divergence-free in the spectral sense a spurious divergence (the stencil
+          // underestimates the derivative by a factor that depends on the frequency)
+          ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
+          ierr = this->m_TransportProblem->SetDifferentiation(this->m_DifferentiationFD); CHKERRQ(ierr);
+          ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
+          ierr = this->m_TransportProblem->SetDivergenceDifferentiation(this->m_Differentiation); CHKERRQ(ierr);
+          break;
         default:
           ierr = reg::ThrowError("differentiation scheme for transport problem not defined"); CHKERRQ(ierr);
     }
-    
+
 
     this->m_Opt->Exit(__func__);
 
@@ -1076,7 +1089,15 @@ PetscErrorCode CLAIREBase::SetupTransportProblem() {
 
 
 /********************************************************************
- * @brief allocate regularization model
+ * @brief allocate the deformation fields and their differentiation
+ * operators: spectral, whatever --pde-differentiation.
+ * det(grad(y)) is computed from div(v); the velocity of the default
+ * model (h1-seminorm-div) is close to divergence-free in the spectral
+ * sense, also at high frequencies, and finite differences give such a
+ * field a spurious divergence (sum_j s(k_j) v_j != 0 for
+ * sum_j k_j v_j = 0, with s(k) < k the symbol of the stencil). E.g.,
+ * NIREP na02, beta 1e-4: det(grad(y)) in [0.065, 11.1] by finite
+ * differences, [0.60, 3.95] spectrally for the same velocity
  *******************************************************************/
 PetscErrorCode CLAIREBase::SetupDeformationField() {
     PetscErrorCode ierr = 0;
@@ -1085,20 +1106,10 @@ PetscErrorCode CLAIREBase::SetupDeformationField() {
     this->m_Opt->Enter(__func__);
 
     ierr = AllocateOnce(this->m_DeformationFields, this->m_Opt); CHKERRQ(ierr);
-    
-    switch (this->m_Opt->m_Diff.diffPDE) {
-        case SPECTRAL:
-          ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
-          ierr = this->m_DeformationFields->SetDifferentiation(this->m_Differentiation); CHKERRQ(ierr);
-          break;
-        case FINITE:
-          ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
-          ierr = this->m_DeformationFields->SetDifferentiation(this->m_DifferentiationFD); CHKERRQ(ierr);
-          break;
-        default:
-          ierr = reg::ThrowError("differentiation scheme for transport problem not defined"); CHKERRQ(ierr);
-    }
-    
+
+    ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
+    ierr = this->m_DeformationFields->SetDifferentiation(this->m_Differentiation); CHKERRQ(ierr);
+
     ierr = AllocateOnce(this->m_WorkVecField1, this->m_Opt); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkVecField2, this->m_Opt); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_WorkVecField3, this->m_Opt); CHKERRQ(ierr);
@@ -1805,7 +1816,9 @@ PetscErrorCode CLAIREBase::CopyToAllTimePoints(Vec u, Vec uj) {
 
 
 /********************************************************************
- * @brief copies some input data field to all time points
+ * @brief CFL number of the velocity (printed with --monitor-cfl); with
+ * --adapt-time-steps, increases the number of time steps so that the
+ * CFL number is at most --cfl
  *******************************************************************/
 PetscErrorCode CLAIREBase::ComputeCFLCondition() {
     PetscErrorCode ierr = 0;
@@ -1895,7 +1908,10 @@ PetscErrorCode CLAIREBase::ComputeCFLCondition() {
 
 
 /********************************************************************
- * @brief compute determinant of deformation gradient
+ * @brief whether det(grad(y)) of the velocity v reaches a bound
+ * (min <= b or max >= 1/b; b: --jacobian-bound); used by the
+ * searches for beta. With --output, appends beta, beta-div and the
+ * min and max of det(grad(y)) to beta_search_jacobian.csv
  *******************************************************************/
 PetscErrorCode CLAIREBase::CheckBounds(Vec v, bool& boundreached) {
     PetscErrorCode ierr = 0;
@@ -1910,7 +1926,9 @@ PetscErrorCode CLAIREBase::CheckBounds(Vec v, bool& boundreached) {
 
     this->m_Opt->Enter(__func__);
 
-    write2file = true;
+    // det(grad(y)) of each trial of a search, in the output folder or with the prefix of
+    // --output (as the other output files); without --output, none
+    write2file = !this->m_Opt->m_FileNames.xfolder.empty();
 
     ierr = AllocateOnce(this->m_VelocityField, this->m_Opt); CHKERRQ(ierr);
 
@@ -1929,7 +1947,7 @@ PetscErrorCode CLAIREBase::CheckBounds(Vec v, bool& boundreached) {
 
     if (write2file) {
       MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
-      filename = this->m_Opt->m_FileNames.xfolder + "/beta_search_jacobian.csv";
+      filename = this->m_Opt->m_FileNames.xfolder + "beta_search_jacobian.csv";
       if (rank==0)  {
         outputcsvfile.open(filename, std::ios::app);
         outputcsvfile << this->m_Opt->m_RegNorm.beta[0] << "," << this->m_Opt->m_RegNorm.beta[2] << "," << detdgradmin << "," << detdgradmax << std::endl;
@@ -2022,7 +2040,7 @@ PetscErrorCode CLAIREBase::ComputeHighFrequencySpectrum(Vec v, bool write2file) 
     
     if (write2file) {
       MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
-      filename = this->m_Opt->m_FileNames.xfolder + "/velocity_spectrum_analysis.csv";
+      filename = this->m_Opt->m_FileNames.xfolder + "velocity_spectrum_analysis.csv";
       if (rank==0) {
         outputcsvfile.open(filename, std::ios::app);
         outputcsvfile << this->m_Opt->m_RegNorm.beta[0] << "," << this->m_Opt->m_RegNorm.beta[2] << "," << spectrum[0] << "," << spectrum[1] << "," << spectrum[2] << std::endl;
@@ -2171,7 +2189,8 @@ PetscErrorCode CLAIREBase::ComputeDetDefGrad(bool write2file, Vec detj) {
 
 
 /********************************************************************
- * @brief compute determinant of deformation gradient
+ * @brief compute and write the fields selected with --save: det(grad(y)),
+ * the deformation gradient, the deformation map, the displacement field
  *******************************************************************/
 PetscErrorCode CLAIREBase::ComputeDeformationMaps(bool write2file) {
     PetscErrorCode ierr = 0;

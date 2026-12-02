@@ -169,7 +169,7 @@ PetscErrorCode DeformationFields::SetReadWrite(ReadWriteReg* rw) {
 }
 
 /********************************************************************
- * @brief set io
+ * @brief set the differentiation operators
  *******************************************************************/
 PetscErrorCode DeformationFields::SetDifferentiation(Differentiation* diff) {
     PetscErrorCode ierr = 0;
@@ -1121,7 +1121,9 @@ PetscErrorCode DeformationFields::ComputeDefGradSL() {
 
 
 /********************************************************************
- * @brief compute deformation map
+ * @brief check the deformation maps: applies the forward and the inverse map
+ * to the regular grid and prints the relative difference to the grid
+ * (debug output)
  *******************************************************************/
 PetscErrorCode DeformationFields::CheckDefMapConsistency() {
     PetscErrorCode ierr = 0;

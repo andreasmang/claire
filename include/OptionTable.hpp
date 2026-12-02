@@ -274,6 +274,10 @@ class OptionTable {
     /*! old option without effect: accepted with its values and reported by DeprecatedUsed()
      *  (with an empty "use") */
     void NoEffect(const std::string& oldname, int nvalues = 0, const std::string& note = "");
+    /*! removed option (two dashes): accepted with its values (also --name=value), so that old
+     *  command lines and config files still work, and reported by DeprecatedUsed() as without
+     *  effect; not listed in the help */
+    void Removed(const std::string& name, int nvalues = 0, const std::string& note = "");
 
     /*! register a command; the first argument that is not an option selects it.
      *  title names the commands in the help, e.g. "<test>" */

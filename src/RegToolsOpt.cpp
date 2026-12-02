@@ -522,7 +522,7 @@ std::string RegToolsOpt::OutputFileName(const std::string& input, const std::str
 
 
 /********************************************************************
- * @brief check the arguments set by user
+ * @brief file name of velocity component i (flag 0: input, 1: output)
  *******************************************************************/
 std::string RegToolsOpt::GetVecFieldFN(int i, int flag) {
     if (flag == 0) {
@@ -549,7 +549,8 @@ std::string RegToolsOpt::GetVecFieldFN(int i, int flag) {
 
 
 /********************************************************************
- * @brief check the arguments set by user
+ * @brief file name of a scalar field (flag 0: input, 1: output, 2: reference
+ * image, 3: template image)
  *******************************************************************/
 std::string RegToolsOpt::GetScaFieldFN(int flag) {
     if (flag == 0) {
@@ -589,6 +590,16 @@ PetscErrorCode RegToolsOpt::CheckArguments() {
         if (this->m_FileNames.xfolder.empty()) {
             ierr = CommandLineError("deformation-fields needs an output folder (--output)"); CHKERRQ(ierr);
         }
+#ifdef REG_HAS_CUDA
+        // computed on the CPU only (loops over the arrays on the host); in the GPU build they
+        // stopped with a CUDA error or a segmentation fault
+        if (w.defgrad) {
+            ierr = CommandLineError("--save deformation-gradient is not available in the GPU build"); CHKERRQ(ierr);
+        }
+        if (this->m_RegFlags.detdefgradfromdeffield) {
+            ierr = CommandLineError("--jacobian-from-displacement is not available in the GPU build"); CHKERRQ(ierr);
+        }
+#endif
         // the containers for the reference and template image are not deleted in the registration class
         this->m_ReadWriteFlags.readfiles = true;
     }

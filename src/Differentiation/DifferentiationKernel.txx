@@ -166,8 +166,11 @@ template<int N> struct InverseNLaplacianSqrtKernel {
 template<int N> struct RelaxedInverseNLaplacianKernel {
   KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ScalarType scale, ScalarType b0, ScalarType b1) {
-    ScalarType lapik = pow<N>(-LaplaceNumber(w) + b1);
-    if (lapik == 0.0) lapik = 1.0;
+    // the constant mode (k = 0) is weighted by 1/b0, as for the seminorms; its exact weight
+    // 1/(b0 b1^N) (1e10 for H2 with b0 = 1e-2, b1 = 1e-4) made the preconditioned Hessian
+    // ill-conditioned: H2-norm registrations needed 10-100 times more Hessian matvecs or did
+    // not converge
+    ScalarType lapik = (LaplaceNumber(w) == 0.0) ? 1.0 : pow<N>(-LaplaceNumber(w) + b1);
     ScalarType regop = scale/(b0*lapik);
     if (nyquist) regop = 0;
 
@@ -176,8 +179,11 @@ template<int N> struct RelaxedInverseNLaplacianKernel {
   KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ComplexType *v2, ComplexType *v3, 
       ScalarType scale, ScalarType b0, ScalarType b1) {
-    ScalarType lapik = pow<N>(-LaplaceNumber(w) + b1);
-    if (lapik == 0.0) lapik = 1.0;
+    // the constant mode (k = 0) is weighted by 1/b0, as for the seminorms; its exact weight
+    // 1/(b0 b1^N) (1e10 for H2 with b0 = 1e-2, b1 = 1e-4) made the preconditioned Hessian
+    // ill-conditioned: H2-norm registrations needed 10-100 times more Hessian matvecs or did
+    // not converge
+    ScalarType lapik = (LaplaceNumber(w) == 0.0) ? 1.0 : pow<N>(-LaplaceNumber(w) + b1);
     ScalarType regop = scale/(b0*lapik);
     if (nyquist) regop = 0;
 
@@ -189,8 +195,11 @@ template<int N> struct RelaxedInverseNLaplacianKernel {
 template<int N> struct RelaxedInverseNLaplacianSqrtKernel {
   KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ScalarType scale, ScalarType b0, ScalarType b1) {
-    ScalarType lapik = pow<N>(-LaplaceNumber(w) + b1);
-    if (lapik == 0.0) lapik = 1.0;
+    // the constant mode (k = 0) is weighted by 1/b0, as for the seminorms; its exact weight
+    // 1/(b0 b1^N) (1e10 for H2 with b0 = 1e-2, b1 = 1e-4) made the preconditioned Hessian
+    // ill-conditioned: H2-norm registrations needed 10-100 times more Hessian matvecs or did
+    // not converge
+    ScalarType lapik = (LaplaceNumber(w) == 0.0) ? 1.0 : pow<N>(-LaplaceNumber(w) + b1);
     ScalarType regop = scale/sqrt(b0*lapik);
     if (nyquist) regop = 0;
 
@@ -199,8 +208,11 @@ template<int N> struct RelaxedInverseNLaplacianSqrtKernel {
   KernelOperator (int i, real3 w, bool nyquist, 
       ComplexType *v1, ComplexType *v2, ComplexType *v3, 
       ScalarType scale, ScalarType b0, ScalarType b1) {
-    ScalarType lapik = pow<N>(-LaplaceNumber(w) + b1);
-    if (lapik == 0.0) lapik = 1.0;
+    // the constant mode (k = 0) is weighted by 1/b0, as for the seminorms; its exact weight
+    // 1/(b0 b1^N) (1e10 for H2 with b0 = 1e-2, b1 = 1e-4) made the preconditioned Hessian
+    // ill-conditioned: H2-norm registrations needed 10-100 times more Hessian matvecs or did
+    // not converge
+    ScalarType lapik = (LaplaceNumber(w) == 0.0) ? 1.0 : pow<N>(-LaplaceNumber(w) + b1);
     ScalarType regop = scale/sqrt(b0*lapik);
     if (nyquist) regop = 0;
 

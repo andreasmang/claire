@@ -114,7 +114,7 @@ PetscErrorCode TransportEquationRK2::SolveAdjointProblem() {
 }
 
 /********************************************************************
- * @brief solve the adjoint problem
+ * @brief solve the incremental forward problem
  *******************************************************************/
 PetscErrorCode TransportEquationRK2::SolveIncForwardProblem() {
     PetscErrorCode ierr = 0;
@@ -237,7 +237,7 @@ PetscErrorCode TransportEquationRK2::SolveIncForwardProblem() {
 }
 
 /********************************************************************
- * @brief solve the adjoint problem
+ * @brief solve the incremental adjoint problem
  *******************************************************************/
 PetscErrorCode TransportEquationRK2::SolveIncAdjointProblem() {
     PetscErrorCode ierr = 0;
@@ -314,14 +314,14 @@ PetscErrorCode TransportEquationRK2::SolveIncAdjointEquationGN() {
             ierr = kernel.TimeIntegrationPart1(); CHKERRQ(ierr);
 
             // compute \idiv(\tilde{\lambda}\vect{v})
-            ierr = this->m_Differentiation->Divergence(kernel.pRHS[0], kernel.pVec); CHKERRQ(ierr);
+            ierr = this->DivergenceOperator()->Divergence(kernel.pRHS[0], kernel.pVec); CHKERRQ(ierr);
 
             // compute \bar{\tilde{\lambda}} = \tilde{\lambda}^j + ht*\idiv(\tilde{\lambda}^j\vect{v})
             // scale \vect{v} by \bar{\lambda}
             ierr = kernel.TimeIntegrationPart2(); CHKERRQ(ierr);
 
             // compute \idiv(\bar{\lambda}\vect{v})
-            ierr = this->m_Differentiation->Divergence(kernel.pRHS[1], kernel.pVec); CHKERRQ(ierr);
+            ierr = this->DivergenceOperator()->Divergence(kernel.pRHS[1], kernel.pVec); CHKERRQ(ierr);
 
             // compute gradient of m^j
             ierr = this->m_Differentiation->Gradient(kernel.pVec, pM); CHKERRQ(ierr);
@@ -396,7 +396,7 @@ PetscErrorCode TransportEquationRK2::SolveIncAdjointEquationFN() {
             ierr = kernel.TimeIntegrationPart1a(); CHKERRQ(ierr);
 
             // compute \idiv(\tilde{\lambda}\vect{v})
-            ierr = this->m_Differentiation->Divergence(kernel.pRHS[0],kernel.pLtjVx); CHKERRQ(ierr);
+            ierr = this->DivergenceOperator()->Divergence(kernel.pRHS[0],kernel.pLtjVx); CHKERRQ(ierr);
 
             // compute numerical time integration
             for (IntType j = 0; j < nt; ++j) {  // for all time points
@@ -420,7 +420,7 @@ PetscErrorCode TransportEquationRK2::SolveIncAdjointEquationFN() {
                 ierr = kernel.TimeIntegrationPart1b(); CHKERRQ(ierr);
 
                 // compute \idiv(\tilde{\lambda}\vect{v})
-                ierr = this->m_Differentiation->Divergence(kernel.pRHS[0],kernel.pLtjVx); CHKERRQ(ierr);
+                ierr = this->DivergenceOperator()->Divergence(kernel.pRHS[0],kernel.pLtjVx); CHKERRQ(ierr);
                 
                 ierr = this->m_AdjointVariable->GetArrayRead(kernel.pL, k, nt-(j+1)); CHKERRQ(ierr);
 
@@ -429,7 +429,7 @@ PetscErrorCode TransportEquationRK2::SolveIncAdjointEquationFN() {
                 kernel.TimeIntegrationPart2b(); CHKERRQ(ierr);
 
                 // compute \idiv(\bar{\lambda}\vect{v})
-                ierr = this->m_Differentiation->Divergence(kernel.pRHS[1],kernel.pLtjVx); CHKERRQ(ierr);
+                ierr = this->DivergenceOperator()->Divergence(kernel.pRHS[1],kernel.pLtjVx); CHKERRQ(ierr);
 
                 ierr = kernel.TimeIntegrationPart3b(); CHKERRQ(ierr);
             }  // for all image components
@@ -466,6 +466,9 @@ PetscErrorCode TransportEquationRK2::SolveAdjointEquation() {
     
     nt = this->m_Opt->m_Domain.nt;
     nc = this->m_Opt->m_Domain.nc;
+    // the number of grid points (previously not set: on the GPU, "invalid configuration argument"
+    // in the first kernel, so --pde-solver rk2 stopped in the first gradient)
+    kernel.nl = this->m_Opt->m_Domain.nl;
     kernel.ht = this->m_Opt->GetTimeStepSize();
     kernel.scale = kernel.ht/static_cast<ScalarType>(nc);
 
@@ -510,13 +513,13 @@ PetscErrorCode TransportEquationRK2::SolveAdjointEquation() {
             ierr = kernel.TimeIntegrationPart1(); CHKERRQ(ierr);
 
             // compute \idiv(\lambda\vect{v})
-            ierr = this->m_Differentiation->Divergence(kernel.pRHS[0], kernel.pVec); CHKERRQ(ierr);
+            ierr = this->DivergenceOperator()->Divergence(kernel.pRHS[0], kernel.pVec); CHKERRQ(ierr);
 
             // compute \bar{\lambda} = \lambda_j + ht*\idiv(\lambda\vect{v})
             ierr = kernel.TimeIntegrationPart2();
 
             // compute \idiv(\bar{\lambda}\vect{v})
-            ierr = this->m_Differentiation->Divergence(kernel.pRHS[1], kernel.pVec); CHKERRQ(ierr);
+            ierr = this->DivergenceOperator()->Divergence(kernel.pRHS[1], kernel.pVec); CHKERRQ(ierr);
 
             // grad(m^j)
             ierr = this->m_Differentiation->Gradient(kernel.pVec, pM); CHKERRQ(ierr);

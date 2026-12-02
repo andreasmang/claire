@@ -246,6 +246,9 @@ PetscErrorCode CheckConvergenceGradObj(Tao tao, void* ptr) {
 
     ierr = optprob->ComputeUpdateNorm(x, normdx, normx); CHKERRQ(ierr);
 
+    // not converged until a stopping condition holds (also the flag of the previous solve)
+    optprob->Converged(false);
+
     // check for NaN value
     if (PetscIsInfOrNanReal(jx)) {
         ierr = WrngMsg("objective is NaN"); CHKERRQ(ierr);
@@ -260,17 +263,15 @@ PetscErrorCode CheckConvergenceGradObj(Tao tao, void* ptr) {
         PetscFunctionReturn(ierr);
     }
 
-    optprob->Converged(false);
+    // the objective of this iteration, for |dJ| in the next one (previously updated only from
+    // iteration 2 on, so iteration 2 compared with the last iteration of the previous solve)
+    optprob->GetOptions()->m_Monitor.jvalold = jx;
+
     // initialize flags for stopping conditions
     for (int i = 0; i < nstop; ++i) stop[i] = false;
 
     // only check convergence criteria after a certain number of iterations
     if (iter >= miniter && iter > 1) {
-        if (step < minstep) {
-            ierr = TaoSetConvergedReason(tao, TAO_CONVERGED_STEPTOL); CHKERRQ(ierr);
-            PetscFunctionReturn(ierr);
-        }
-
         // |j(x_{k-1}) - j(x_k)| < tolj*abs(1+J)
         if (std::abs(jxold-jx) < tolj*theta) {
             stop[0] = true;
@@ -340,7 +341,24 @@ PetscErrorCode CheckConvergenceGradObj(Tao tao, void* ptr) {
         ss.str(std::string()); ss.clear();
 
         optprob->SetConvergenceMessage(sc.str());
-        optprob->GetOptions()->m_Monitor.jvalold = jx;
+
+        // the line search stopped at a step below the bound: converged if the stopping
+        // conditions hold, else a stall (as in CheckConvergenceGrad; previously always a stall)
+        if (step < minstep) {
+            ss << "step  = " << std::scientific << step << " < " << minstep << " = " << "bound";
+            ierr = WrngMsg(ss.str()); CHKERRQ(ierr);
+            ss.str(std::string()); ss.clear();
+            if (stop[0] && stop[1] && stop[2]) {
+                ierr = TaoSetConvergedReason(tao, TAO_CONVERGED_USER); CHKERRQ(ierr);
+                optprob->Converged(true);
+            } else if (stop[3]) {
+                ierr = TaoSetConvergedReason(tao, TAO_CONVERGED_GATOL); CHKERRQ(ierr);
+                optprob->Converged(true);
+            } else {
+                ierr = TaoSetConvergedReason(tao, TAO_CONVERGED_STEPTOL); CHKERRQ(ierr);
+            }
+            PetscFunctionReturn(ierr);
+        }
 
         if (stop[0] && stop[1] && stop[2]) {
             ierr = TaoSetConvergedReason(tao, TAO_CONVERGED_USER); CHKERRQ(ierr);
@@ -351,18 +369,22 @@ PetscErrorCode CheckConvergenceGradObj(Tao tao, void* ptr) {
             optprob->Converged(true);
             PetscFunctionReturn(ierr);
         } else if (stop[4] && stop[5]) {
+            // the iteration limit: converged only if it was set (--newton-max-iter, --preset;
+            // previously also the default limit)
             ierr = TaoSetConvergedReason(tao, TAO_DIVERGED_MAXITS); CHKERRQ(ierr);
-            optprob->Converged(true);
+            optprob->Converged(optprob->GetOptions()->m_OptPara.maxiterset);
             PetscFunctionReturn(ierr);
         } else if (stop[6]) {
             ierr = TaoSetConvergedReason(tao, TAO_DIVERGED_MAXITS); CHKERRQ(ierr);
-            optprob->Converged(true);
+            optprob->Converged(optprob->GetOptions()->m_OptPara.maxiterset);
             PetscFunctionReturn(ierr);
         }
     } else {
-        // if the gradient is zero, we should terminate immediately
+        // if the gradient is zero, we should terminate immediately (converged; e.g., identical
+        // images: previously "solver not converged")
         if (gnorm == 0) {
             ierr = TaoSetConvergedReason(tao, TAO_CONVERGED_GATOL); CHKERRQ(ierr);
+            optprob->Converged(true);
             PetscFunctionReturn(ierr);
         }
     }
@@ -424,6 +446,9 @@ PetscErrorCode CheckConvergenceGrad(Tao tao, void* ptr) {
     ierr = TaoGetMaximumIterations(tao, &maxiter); CHKERRQ(ierr);
     ierr = TaoGetSolutionStatus(tao, &iter, &J, &gnorm, NULL, &step, NULL); CHKERRQ(ierr);
 
+    // not converged until a stopping condition holds (also the flag of the previous solve)
+    optprob->Converged(false);
+
     // check for NaN value
     if (PetscIsInfOrNanReal(J)) {
         ierr = WrngMsg("objective is NaN"); CHKERRQ(ierr);
@@ -440,21 +465,12 @@ PetscErrorCode CheckConvergenceGrad(Tao tao, void* ptr) {
 
     // only check convergence criteria after a certain number of iterations
     stop[0] = false; stop[1] = false; stop[2] = false;
-    optprob->Converged(false);
     if (iter >= miniter) {
         if (verbosity > 1) {
             ss << "step size in linesearch: " << std::scientific << step;
             ierr = DbgMsg1(ss.str()); CHKERRQ(ierr);
             ss.str(std::string()); ss.clear();
         }
-        if (step < minstep) {
-            ss << "step  = " << std::scientific << step << " < " << minstep << " = " << "bound";
-            ierr = WrngMsg(ss.str()); CHKERRQ(ierr);
-            ss.str(std::string()); ss.clear();
-            ierr = TaoSetConvergedReason(tao, TAO_CONVERGED_STEPTOL); CHKERRQ(ierr);
-            PetscFunctionReturn(ierr);
-        }
-
         // ||g_k||_2 < tol*||g_0||
         if (gnorm < gttol*g0norm) {
             ierr = TaoSetConvergedReason(tao, TAO_CONVERGED_GTTOL); CHKERRQ(ierr);
@@ -491,8 +507,29 @@ PetscErrorCode CheckConvergenceGrad(Tao tao, void* ptr) {
 
         optprob->SetConvergenceMessage(sc.str());
 
-        if (stop[0] || stop[1] || stop[2]) {
+        // the line search stopped at a step below the bound: converged if a gradient criterion
+        // holds (e.g., a warm start that was already converged, which still takes miniter
+        // iterations), else a stall (previously always "not converged", also with ||g|| < tol)
+        if (step < minstep) {
+            ss << "step  = " << std::scientific << step << " < " << minstep << " = " << "bound";
+            ierr = WrngMsg(ss.str()); CHKERRQ(ierr);
+            ss.str(std::string()); ss.clear();
+            if (stop[0] || stop[1]) {
+                optprob->Converged(true);
+            } else {
+                ierr = TaoSetConvergedReason(tao, TAO_CONVERGED_STEPTOL); CHKERRQ(ierr);
+            }
+            PetscFunctionReturn(ierr);
+        }
+
+        if (stop[0] || stop[1]) {
             optprob->Converged(true);
+            PetscFunctionReturn(ierr);
+        }
+        if (stop[2]) {
+            // the iteration limit (the solver stops): converged only if it was set
+            // (--newton-max-iter, --preset; previously also the default limit)
+            optprob->Converged(optprob->GetOptions()->m_OptPara.maxiterset);
             PetscFunctionReturn(ierr);
         }
 
@@ -503,6 +540,7 @@ PetscErrorCode CheckConvergenceGrad(Tao tao, void* ptr) {
             ierr = WrngMsg(ss.str()); CHKERRQ(ierr);
             ss.str(std::string()); ss.clear();
             ierr = TaoSetConvergedReason(tao, TAO_CONVERGED_GATOL); CHKERRQ(ierr);
+            optprob->Converged(true);  // converged (previously "solver not converged")
             PetscFunctionReturn(ierr);
         }
     }

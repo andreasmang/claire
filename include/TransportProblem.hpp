@@ -68,9 +68,17 @@ class TransportProblem {
     
     PetscErrorCode SetDifferentiation(Differentiation::Type);
     PetscErrorCode SetDifferentiation(Differentiation*);
+    /// operator for the divergences (e.g., div(v) in the adjoint equations); by default the one
+    /// of SetDifferentiation (spectral for --pde-differentiation finite-gradient)
+    PetscErrorCode SetDivergenceDifferentiation(Differentiation*);
  protected:
     PetscErrorCode Initialize();
     PetscErrorCode ClearMemory();
+
+    /// the operator for the divergences
+    Differentiation* DivergenceOperator() {
+        return this->m_DifferentiationDiv != nullptr ? this->m_DifferentiationDiv : this->m_Differentiation;
+    }
 
     ScaField* m_ReferenceImage;
     ScaField* m_TemplateImage;
@@ -91,6 +99,7 @@ class TransportProblem {
     RegOpt* m_Opt;
     
     Differentiation* m_Differentiation;
+    Differentiation* m_DifferentiationDiv;  ///< see SetDivergenceDifferentiation (not owned)
     bool m_DiffAllocated;
 
  private:

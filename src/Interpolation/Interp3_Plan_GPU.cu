@@ -187,6 +187,7 @@ Interp3_Plan_GPU::Interp3_Plan_GPU (size_t g_alloc_max, bool cuda_aware) {
   which_proc  = nullptr;
   all_f_capacity = 0;
   query_points_send_capacity = 0;
+  ghost_width = 0;
   all_f = nullptr;
   output_baked = false;
   query_baked = false;
@@ -282,6 +283,7 @@ void Interp3_Plan_GPU::allocate (int N_pts, int* data_dofs, int nplans, int gsiz
   output_baked = true;
   
   neighbour_query_send_width = gsize;
+  ghost_width = gsize;
   query_points_send_capacity = get_query_send_max_capacity(isize_g, neighbour_query_send_width);
   query_send = thrust::device_malloc<ScalarType>(COORD_DIM*query_points_send_capacity);
   query_baked = true;
@@ -410,12 +412,11 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
     // the data according to which processor it land onto, and we need to somehow keep the original
     // index to write the interpolation data back to the right location in the output.
 
-    // This is necessary because when we want to compute dproc0 and dproc1 we have to divide by
-    // the max isize. If the proc grid is unbalanced, the last proc's isize will be different
-    // than others. With this approach we always use the right isize0 for all procs.
+    // The rank of a point (checkDomain): in x, the slabs of the FFT (the first N_reg[0] % c_dims[0]
+    // ranks have one plane more); in y, ceil(N_reg[1]/c_dims[1]) planes per rank (one rank in
+    // y on the GPU)
     ZeitGeist_define(INTERPOL_MISC1);
     ZeitGeist_tick(INTERPOL_MISC1);
-    int isize0=std::ceil(N_reg[0]*1./c_dims[0]);
     int isize1=std::ceil(N_reg[1]*1./c_dims[1]);
     
     // number of coordinates to be sent to each proc
@@ -423,7 +424,7 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
     typedef thrust::device_vector<ScalarType>::iterator Iterator;
     
     timings[3]+=-MPI_Wtime();
-    checkDomain(which_proc, query_points_x, query_points_y, query_points_z, iX0, iX1, h, N_pts, procid, isize0, isize1, c_dims[1]);
+    checkDomain(which_proc, query_points_x, query_points_y, query_points_z, iX0, iX1, h, N_pts, procid, N_reg[0], c_dims[0], isize1, c_dims[1]);
     
     thrust::device_ptr<ScalarType> query_points_x_ptr = thrust::device_pointer_cast<ScalarType>(query_points_x);
     thrust::device_ptr<ScalarType> query_points_y_ptr = thrust::device_pointer_cast<ScalarType>(query_points_y);
@@ -623,13 +624,9 @@ void Interp3_Plan_GPU::scatter( IntType* N_reg,  // global grid dimensions
     }
   }
 
-  int proc_coord[2];
-  proc_coord[0] = static_cast<int>(istart[0]/isize[0]);
-  proc_coord[1] = static_cast<int>(istart[1]/isize[1]);
-  
   // transfer query points "all_query_points" from host to device
   timings[3]+=-MPI_Wtime();
-  normalizeQueryPoints(Eq[id].xq1, Eq[id].xq2, Eq[id].xq3, Eq[id].all_query_points, Eq[id].total_query_points, isize, N_reg, proc_coord, g_size);
+  normalizeQueryPoints(Eq[id].xq1, Eq[id].xq2, Eq[id].xq3, Eq[id].all_query_points, Eq[id].total_query_points, isize, N_reg, istart, g_size);
   timings[3]+=+MPI_Wtime();
   ZeitGeist_tock(INTERPOL_MISC2);
   
@@ -729,13 +726,14 @@ void Interp3_Plan_GPU::interpolate( ScalarType* f_ghost, // ghost padded regular
                    &all_f[0*Eq[id].total_query_points], 
                    &all_f[1*Eq[id].total_query_points], 
                    &all_f[2*Eq[id].total_query_points], 
-                   tmp1, tmp2, isize_g, static_cast<long int>(Eq[id].total_query_points), yi_tex, iporder, interp_time);
+                   tmp1, tmp2, isize_g, static_cast<long int>(Eq[id].total_query_points), yi_tex, iporder, interp_time,
+                   ghost_width);
   else 
     gpuInterp3D(f_ghost, 
                 xq, 
                 all_f, 
                 tmp1, tmp2, isize_g, static_cast<long int>(Eq[id].total_query_points), yi_tex, 
-                iporder, interp_time);
+                iporder, interp_time, ghost_width);
   interp_kernel_time += MPI_Wtime();
   ZeitGeist_tock(INTERPOL_EXEC);
   

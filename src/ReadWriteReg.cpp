@@ -285,7 +285,7 @@ PetscErrorCode ReadWriteReg::ReadR(Vec* x, std::vector< std::string > filenames)
 
 
 /********************************************************************
- * @brief read reference image from filename
+ * @brief read template image from filename
  *******************************************************************/
 PetscErrorCode ReadWriteReg::ReadT(Vec* x, std::vector< std::string > filenames) {
     PetscErrorCode ierr = 0;

@@ -121,7 +121,8 @@ PetscErrorCode OptimizationProblem::SetOptions(RegOpt* opt) {
 
 
 /********************************************************************
- * @brief set the registration options
+ * @brief infinity norms of x and of the update x - x_prev (x_prev: x of the
+ * previous call); stores x as x_prev
  *******************************************************************/
 PetscErrorCode OptimizationProblem::ComputeUpdateNorm(Vec x, ScalarType& normdx, ScalarType& normx) {
     PetscErrorCode ierr = 0;
@@ -302,7 +303,7 @@ PetscErrorCode OptimizationProblem::DerivativeCheckGradient(ScalarType* relerr) 
 
 
 /********************************************************************
- * @brief check gradient based on a taylor expansion
+ * @brief check the Hessian with a Taylor expansion (random direction)
  *******************************************************************/
 PetscErrorCode OptimizationProblem::DerivativeCheckHessian(ScalarType* relerr, ScalarType* relerrgrad) {
     PetscErrorCode ierr = 0;
@@ -451,7 +452,8 @@ PetscErrorCode OptimizationProblem::DerivativeCheckHessian(ScalarType* relerr, S
 
 
 /********************************************************************
- * @brief check gradient based on a taylor expansion
+ * @brief check the Hessian against a difference of gradients:
+ * g(x_k) - g(x_k+1) = H (x_k - x_k+1)
  *******************************************************************/
 PetscErrorCode OptimizationProblem::DerivativeCheckHessianFD() {
     PetscErrorCode ierr = 0;

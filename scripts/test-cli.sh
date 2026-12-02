@@ -115,6 +115,9 @@ run claire-new 0 claire "${new[@]}" -o "$work/new"
 for f in velocity-field-x1 velocity-field-x2 velocity-field-x3 det-deformation-grad template-image; do
   written "$work/new/$f.nii.gz"
 done
+# the metrics of the solve only with --verbosity 2 (previously an empty file)
+[[ ! -e $work/new/registration_results_metrics.csv ]]
+check $? "claire-new: registration_results_metrics.csv written without --verbosity 2"
 run claire-old 0 claire "${old[@]}" -x "$work/old/"
 contains claire-old err "warning: -nx is an old name; use --grid-size"
 contains claire-old err "warning: -velocity is an old name; use --save velocity"
@@ -142,8 +145,14 @@ fi
 run claire-print 0 claire --synthetic 0 --grid-size 32 --newton-rtol 1e-2 -o "$work/cfg" --save velocity \
     --print-config
 contains claire-print out "--save velocity"
+# not written unless given: a config file would set the iteration limit (see below)
+! grep -q -- "--newton-max-iter" "$logs/claire-print.out"
+check $? "claire-print: --newton-max-iter written although it was not given"
 cp "$logs/claire-print.out" "$work/run.cfg"
 run claire-config 0 claire --config "$work/run.cfg"
+# the options of the preconditioners are written only if given (they would give warnings)
+! grep -q "has no effect" "$logs/claire-config.err"
+check $? "claire-config: a warning for an option written by --print-config"
 written "$work/cfg/velocity-field-x1.nii.gz"
 [[ $reproducible == yes ]] && same "$work/new/velocity-field-x1.nii.gz" "$work/cfg/velocity-field-x1.nii.gz"
 
@@ -154,6 +163,87 @@ contains claire-newconfig out "--beta 0.02"
 run claire-oldconfig 0 claire --synthetic 0 -config "$work/beta.cfg" --beta 0.02 --print-config
 contains claire-oldconfig out "--beta 0.1"
 contains claire-oldconfig err "warning: -config is an old name"
+
+# --verbosity 2 writes the metrics of the solve, also with a prefix as the value of -o
+# (previously into a folder named like the prefix, i.e., not at all, and without -o, at the
+# root of the file system)
+mkdir -p "$work/metrics"
+run claire-metrics 0 claire --synthetic 0 --grid-size 32 --newton-rtol 1e-2 --verbosity 2 -o "$work/metrics/run1_"
+written "$work/metrics/run1_registration_results_metrics.csv"
+between "$(awk -F, '$1 == "relative mismatch" {print $2}' "$work/metrics/run1_registration_results_metrics.csv" 2> /dev/null)" \
+  0 0.2 "claire-metrics: relative mismatch in run1_registration_results_metrics.csv"
+
+# usage errors and warnings (previously --synthetic 6 ran problem 0, --hessian full and
+# --globalization ipm stopped with an internal error, and the GPU build ignored --mpi-grid silently)
+run claire-synthetic-range 2 claire --synthetic 6
+contains claire-synthetic-range err "--synthetic must be 0, 1, ..., 5"
+run claire-hessian-full 2 claire --synthetic 0 --hessian full
+contains claire-hessian-full err "--hessian full is not available in the GPU build"
+run claire-ipm 2 claire --synthetic 0 --globalization ipm
+contains claire-ipm err "--globalization ipm is not available"
+run claire-mpi-grid 0 claire --synthetic 0 --grid-size 32 --newton-max-iter 1 --mpi-grid 1x1
+contains claire-mpi-grid err "warning: --mpi-grid has no effect in the GPU build"
+# options of the preconditioners that the selected one does not read (previously ignored silently)
+run claire-pc-unused 0 claire --synthetic 0 --grid-size 32 --newton-max-iter 1 --pc-beta-min 0.1 --pc-solver gmres
+contains claire-pc-unused err "warning: --pc-beta-min has no effect with --preconditioner invreg (read by h0, h0mg)"
+contains claire-pc-unused err "warning: --pc-solver has no effect in the GPU build"
+run claire-pc-used 0 claire --synthetic 0 --grid-size 32 --newton-max-iter 1 --preconditioner h0mg \
+    --pc-two-level-rtol-post 0.1 --pc-beta-min 0.1
+! grep -q "has no effect" "$logs/claire-pc-used.err"
+check $? "claire-pc-used: a warning for an option that h0mg reads"
+# options without effect with the other options (previously ignored silently)
+run claire-synthetic-smoothing 0 claire --synthetic 0 --grid-size 32 --newton-max-iter 1 --sigma 2 --no-smoothing \
+    --no-rescaling
+contains claire-synthetic-smoothing err "warning: --sigma has no effect with --synthetic"
+contains claire-synthetic-smoothing err "warning: --no-smoothing has no effect with --synthetic"
+contains claire-synthetic-smoothing err "warning: --no-rescaling has no effect with --synthetic"
+run claire-fast-leray 0 claire --synthetic 0 --grid-size 32 --newton-max-iter 1 --fast-leray
+contains claire-fast-leray err "warning: --fast-leray has no effect"
+run claire-fast-leray-finite 0 claire --synthetic 0 --grid-size 32 --newton-max-iter 1 --fast-leray \
+    --pde-differentiation finite
+! grep -q "has no effect" "$logs/claire-fast-leray-finite.err"
+check $? "claire-fast-leray-finite: a warning for --fast-leray with finite differences"
+# --globalization owarmijo was removed (12/2026; a line search for L1 problems)
+run claire-owarmijo 2 claire --synthetic 0 --globalization owarmijo
+contains claire-owarmijo err "invalid value for --globalization: owarmijo"
+# --gradient-type sobolev does not register the images (12/2026): rejected until it is fixed
+run claire-sobolev 2 claire --synthetic 0 --gradient-type sobolev
+contains claire-sobolev err "--gradient-type sobolev is not available"
+
+# the iteration limit counts as converged only if it was set (--newton-max-iter, --preset;
+# previously also the default limit, 50): steepest descent stops at the limit
+run claire-maxiter-default 3 claire --synthetic 0 --grid-size 32 --hessian identity
+contains claire-maxiter-default out "solver not converged"
+run claire-maxiter-set 0 claire --synthetic 0 --grid-size 32 --hessian identity --newton-max-iter 5
+contains claire-maxiter-set out "solver converged"
+# not available in the GPU build (previously --rk-order 4 computed no trajectory, and the others
+# stopped with a CUDA error or a segmentation fault)
+run claire-rk4 2 claire --synthetic 0 --rk-order 4
+contains claire-rk4 err "--rk-order 4 is not available in the GPU build"
+run claire-rk2 2 claire --synthetic 0 --pde-solver rk2
+contains claire-rk2 err "--pde-solver rk2 is not available in the GPU build"
+run claire-defgrad 2 claire --synthetic 0 -o "$work/new" --save deformation-gradient
+contains claire-defgrad err "--save deformation-gradient is not available in the GPU build"
+run claire-jacobian-disp 2 claire --synthetic 0 --jacobian-from-displacement
+contains claire-jacobian-disp err "--jacobian-from-displacement is not available in the GPU build"
+
+# --save velocity-norm (previously not implemented on the GPU: the file held whatever was in
+# memory): max |v_i| <= max ||v|| <= sqrt(3) max |v_i|
+mkdir -p "$work/velnorm"
+run claire-velnorm 0 claire --synthetic 0 --grid-size 32 --newton-rtol 1e-2 -o "$work/velnorm" \
+    --save velocity,velocity-norm
+vmax=0
+for c in 1 2 3; do
+  run claire-velnorm-x$c 0 claire-tools analyze --input "$work/velnorm/velocity-field-x$c.nii.gz"
+  vmax=$(awk -v m="$vmax" '$2 == "value" && ($1 == "min" || $1 == "max") {a = $3 < 0 ? -$3 : $3; if (a > m) m = a}
+                            END {print m}' "$logs/claire-velnorm-x$c.out")
+done
+run claire-velnorm-norm 0 claire-tools analyze --input "$work/velnorm/velocity-field-norm.nii.gz"
+nmin=$(awk '$1 == "min" && $2 == "value" {print $3; exit}' "$logs/claire-velnorm-norm.out")
+nmax=$(awk '$1 == "max" && $2 == "value" {print $3; exit}' "$logs/claire-velnorm-norm.out")
+between "$nmin" 0 "$vmax" "claire-velnorm: minimum of the norm of the velocity"
+between "$nmax" "$(awk -v v="$vmax" 'BEGIN {print 0.999 * v}')" "$(awk -v v="$vmax" 'BEGIN {print 1.7321 * v}')" \
+  "claire-velnorm: maximum of the norm of the velocity (max |v_i| = $vmax)"
 
 # ---------------------------------------------------------------------- solver
 # registrations of the synthetic problem with the models, preconditioners and continuation
@@ -170,6 +260,14 @@ jacobian() {
   sed -n 's/.*det(grad(y)) : (min, mean, max) = (\([^,]*\), [^,]*, \([^)]*\)).*/\1 \2/p' "$logs/$1.out" |
     tail -1 | awk -v w="$2" '{print (w == "min" ? $1 : $2)}'
 }
+# iterations <name>: the Gauss-Newton iterations of run <name>, summed over the levels of a
+# continuation
+iterations() {
+  awk '/^  [0-9][0-9][0-9] [0-9][0-9][0-9][0-9] [0-9][0-9][0-9][0-9] / {
+         i = $1 + 0; if (i < p) n += p; p = i
+       }
+       END { print n + p }' "$logs/$1.out"
+}
 # solve <name> <largest relative mismatch> <options...>
 solve() {
   local name=$1 tol=$2
@@ -184,17 +282,19 @@ solve solver-h1-norm     0.2 --regularization h1-norm          # 0.073
 solve solver-h2-seminorm 0.6 --regularization h2-seminorm      # 0.45 (smoother)
 solve solver-h2-norm     0.6 --regularization h2-norm          # 0.45
 solve solver-ncc         0.2 --distance ncc                    # 0.081
-solve solver-two-level   0.2 --preconditioner two-level        # 0.074
 solve solver-h0          0.2 --preconditioner h0               # 0.075
 solve solver-h0mg        0.2 --preconditioner h0mg             # 0.075
 solve solver-symmg       0.2 --preconditioner symmg            # 0.076
 solve solver-scale-cont  0.2 --scale-continuation              # 0.094
+solve solver-pde-finite  0.2 --pde-differentiation finite     # 0.074
+solve solver-pde-finite-gradient 0.2 --pde-differentiation finite-gradient  # 0.074
 solve solver-beta-target 0.02 --beta-target 1e-3               # 0.0018
+solve solver-gradient-update-objective 0.2 --stopping-criterion gradient-update-objective  # 0.074, 0.075 (2 iterations)
 
 # --beta-search: the smallest beta for which det(grad(y)) stays in [b, 1/b] (default b = 0.25).
 # On this problem det(grad(y)) stays near 1 (0.82 to 1.28), so the bound is not reached.
 for search in binary reduce; do
-  solve "solver-beta-search-$search" 0.1 --beta-search $search                # 5e-5, 1e-4
+  solve "solver-beta-search-$search" 0.1 --beta-search $search                # 1.1e-5, 1e-4
   contains "solver-beta-search-$search" out "estimated regularization parameter betav="
   between "$(jacobian "solver-beta-search-$search" min)" 0.25 1 "solver-beta-search-$search: min det(grad(y))"
   between "$(jacobian "solver-beta-search-$search" max)" 1 4 "solver-beta-search-$search: max det(grad(y))"
@@ -204,6 +304,33 @@ done
 betav() {
   sed -n 's/.*estimated regularization parameter betav=\([^ ]*\).*/\1/p' "$logs/$1.out" | tail -1
 }
+# betadiv <name>: the beta-div that the --beta-search binary-beta-div run <name> estimated
+betadiv() {
+  sed -n 's/.*estimated regularization parameter beta-div=\([^ ]*\).*/\1/p' "$logs/$1.out" | tail -1
+}
+# keptgrad <name>: for the --beta-search run <name>, the relative difference between ||g|| in the
+# block "convergence criteria" and ||g|| in the last iteration of the solve of the returned
+# solution (that of the estimated beta; for binary-beta-div, that of the estimated beta-div if
+# the search for beta-div kept one); empty if one of them is missing. The block must describe
+# that solve, not the last trial (before the fix, e.g., the trial that reached the bound: 8.4e-3)
+keptgrad() {
+  awk -v b="$(betav "$1")" -v w="$(betadiv "$1")" '
+    / level [0-9]+ \(/ { k = 0 }
+    / level [0-9]+ \( ?betav?=/ {
+      s = $0; sub(/.*\( ?betav?=/, "", s); sub(/[;) ].*/, "", s); k = (s + 0 == b + 0); next
+    }
+    / level [0-9]+ \(beta\*=[^;]*; betaw=/ {
+      s = $0; sub(/.*betaw=/, "", s); sub(/;.*/, "", s); k = (w != "" && s + 0 == w + 0); next
+    }
+    /^  [0-9][0-9][0-9] [0-9][0-9][0-9][0-9] [0-9][0-9][0-9][0-9] / { if (k) g = $7 }
+    /^ convergence criteria/ { c = 1; next }
+    c && /\|\|g\|\| = / && r == "" { r = $5 }
+    END { if (g != "" && r != "" && g + 0 != 0) { d = (r - g)/g; if (d < 0) d = -d; printf "%g\n", d } }
+  ' "$logs/$1.out"
+}
+for name in solver-beta-search-binary solver-beta-search-reduce; do
+  between "$(keptgrad $name)" 0 1e-5 "$name: ||g|| of the convergence criteria vs the returned solution"
+done
 # lsgap <name>: over the line searches of run <name> (with -tao_ls_monitor), the largest relative
 # difference between the objective at a step below 1e-5 and at the iterate (step 0); 0 if no line
 # search reaches such a step. Before the fix, each trial step moved the iterate (x + s, x + 1.5s,
@@ -229,10 +356,89 @@ for search in binary reduce; do
   between "$(jacobian "$name" min)" 0.995 1 "$name: min det(grad(y))"
   between "$(jacobian "$name" max)" 1 1.00503 "$name: max det(grad(y))"
   between "$(lsgap "$name")" 0 1e-4 "$name: line search: objective near step 0 vs at the iterate"
+  between "$(keptgrad "$name")" 0 1e-5 "$name: ||g|| of the convergence criteria vs the returned solution"
 done
+# the searches and the continuation also in beta-div (the weight of the penalty on div(v) of the
+# default model): --beta-search binary-beta-div searches beta, then beta-div with beta fixed;
+# --beta-div-target continues beta-div (from --beta-div-init, 1e-4) along with beta
+# On this problem the bound is not reached, so beta-div goes down to --beta-div-min (1e-7). The
+# last solve starts from a converged solution; its line search stops at a step below the bound
+# (in single precision), which counts as converged because ||g|| is below the tolerance
+# (previously "solver not converged" and exit code 3 on one rank).
+# With a prefix as the value of -o, the files of the search are written with the prefix
+# (previously not at all: into a folder named like the prefix).
+name=solver-beta-search-beta-div
+mkdir -p "$work/search"
+solve $name 0.1 --beta-search binary-beta-div -o "$work/search/s_"               # 1.7e-5 to 5e-5
+for f in beta_search_jacobian.csv velocity_spectrum_analysis.csv parameter-continuation-estimated-beta.log; do
+  written "$work/search/s_$f"
+done
+contains $name out "estimated regularization parameter beta-div="
+between "$(betav $name)" 5e-6 5e-5 "$name: estimated beta"                       # 1.1e-5
+between "$(betadiv $name)" 5e-8 2e-7 "$name: estimated beta-div"                 # 1e-7
+between "$(jacobian $name min)" 0.25 1 "$name: min det(grad(y))"                 # 0.986 to 0.988
+between "$(jacobian $name max)" 1 4 "$name: max det(grad(y))"                    # 1.012 to 1.018
+between "$(keptgrad $name)" 0 1e-5 "$name: ||g|| of the convergence criteria vs the returned solution"
+name=solver-beta-div-target
+solve $name 0.01 --beta-target 1e-3 --beta-div-target 1e-5                       # 1.8e-3 to 2.0e-3
+between "$(iterations $name)" 1 10 "$name: Gauss-Newton iterations"              # 5
+
 # det(grad(y)) is 1 on average, so a bound >= 1 cannot be met: a usage error
 run claire-jacobian-bound 2 claire --synthetic 0 --beta-search binary --jacobian-bound 1
 contains claire-jacobian-bound err "must be in (0, 1)"
+
+# The examples 3 to 5 of doc/README-RUNME.md on the example brains in doc/data (128 x 150 x 128;
+# about 15 s on one rank, 45 s on two or four): the default settings, the binary search for beta
+# and the parameter continuation. Each must converge, reduce the relative mismatch below a bound,
+# keep det(grad(y)) in a range, and backtrack from the iterate in its line searches (they shorten
+# the step, e.g., 16 times in the binary search; the objective is compared with that at the
+# iterate only for steps below 1e-5). Measured values (1, 2 and 4 ranks) in the comments.
+brains=$(cd "$(dirname "$0")/../doc/data" 2> /dev/null && pwd)
+if [[ -r $brains/brain01.nii.gz && -r $brains/brain02.nii.gz ]]; then
+  mkdir -p "$work/brains"
+  # brain <name> <claire options...>
+  brain() {
+    local name=$1
+    shift
+    PETSC_OPTIONS="${PETSC_OPTIONS:+$PETSC_OPTIONS }-tao_ls_monitor" \
+      run "$name" 0 claire -r "$brains/brain01.nii.gz" -t "$brains/brain02.nii.gz" \
+      -o "$work/brains/$name-" --save jacobian "$@"
+    contains "$name" out "solver converged"
+    between "$(lsgap "$name")" 0 1e-4 "$name: line search: objective near step 0 vs at the iterate"
+  }
+  brain brains-default
+  between "$(mismatch brains-default)" 0 0.1 "brains-default: relative mismatch"                 # 0.072
+  # that of one rank, on any number of ranks (previously 7.193e-2 on 2 and 4 ranks; see claire-test)
+  near "$(mismatch brains-default)" 7.23572e-2 7e-5 "brains-default: relative mismatch (1 rank: 7.23572e-2)"
+  between "$(iterations brains-default)" 1 8 "brains-default: Gauss-Newton iterations"           # 4
+  between "$(jacobian brains-default min)" 0.4 1 "brains-default: min det(grad(y))"             # 0.457
+  between "$(jacobian brains-default max)" 1 4 "brains-default: max det(grad(y))"               # 3.24
+  brain brains-beta-search --beta-search binary
+  between "$(betav brains-beta-search)" 5e-4 2e-3 "brains-beta-search: estimated beta"          # 1e-3
+  between "$(jacobian brains-beta-search min)" 0.25 1 "brains-beta-search: min det(grad(y))"    # 0.48
+  between "$(jacobian brains-beta-search max)" 1 4 "brains-beta-search: max det(grad(y))"       # 3.61 to 3.63
+  between "$(keptgrad brains-beta-search)" 0 1e-5 "brains-beta-search: ||g|| of the convergence criteria vs the returned solution"
+  brain brains-beta-target --beta-target 7.75e-4
+  between "$(mismatch brains-beta-target)" 0 0.03 "brains-beta-target: relative mismatch"       # 0.017
+  between "$(iterations brains-beta-target)" 1 15 "brains-beta-target: Gauss-Newton iterations" # 8, 9
+  between "$(jacobian brains-beta-target min)" 0.45 1 "brains-beta-target: min det(grad(y))"    # 0.57
+  # identical images: the gradient is zero at the start, so the solver stops at once, converged
+  # (previously "solver not converged" and exit code 3 with --beta-target and with
+  # --stopping-criterion gradient-update-objective)
+  for opt in target gradient-update-objective; do
+    case $opt in
+      target) opts=(--beta-target 1e-2) ;;
+      *)      opts=(--stopping-criterion "$opt") ;;
+    esac
+    run "brains-identical-$opt" 0 claire -r "$brains/brain01.nii.gz" -t "$brains/brain01.nii.gz" "${opts[@]}"
+    contains "brains-identical-$opt" out "solver converged"
+  done
+  # gradient-update-objective tests its criteria from the second iteration on: none are tested
+  contains brains-identical-gradient-update-objective out "none tested"
+  rm -f "$work/brains/"*.nii.gz
+else
+  echo "  note: doc/data/brain01.nii.gz and brain02.nii.gz not found; the registrations of the brains are skipped"
+fi
 
 # not available in the GPU build: a usage error, not an internal error
 run claire-stokes 2 claire --synthetic 0 --regularization h1-seminorm-stokes
@@ -241,6 +447,12 @@ run claire-h3-norm 2 claire --synthetic 0 --regularization h3-norm
 contains claire-h3-norm err "not available in the GPU build"
 run claire-grid-cont 2 claire --synthetic 0 --grid-continuation
 contains claire-grid-cont err "not available in the GPU build"
+run claire-two-level 2 claire --synthetic 0 --preconditioner two-level
+contains claire-two-level err "--preconditioner two-level is not available in the GPU build"
+# --regularization-differentiation was removed (the regularization operators and their inverses are
+# spectral; finite differences only for the first-order operators): accepted with a warning
+run claire-regularization-differentiation 0 claire --synthetic 0 --grid-size 32 --regularization-differentiation finite
+contains claire-regularization-differentiation err "--regularization-differentiation has no effect"
 
 # ---------------------------------------------------------------------- claire-tools
 vel=(--velocity-x1 "$work/new/velocity-field-x1.nii.gz" --velocity-x2 "$work/new/velocity-field-x2.nii.gz"
@@ -260,6 +472,13 @@ run tools-nosave 2 claire-tools deformation-fields "${vel[@]}" -o "$work/tools"
 contains tools-nosave err "deformation-fields needs --save"
 run tools-noinput 2 claire-tools transport-image "${vel[@]}"
 contains tools-noinput err "(--input)"
+# computed on the CPU only (in the GPU build, they used to stop with a CUDA error or a
+# segmentation fault)
+run tools-defgrad 2 claire-tools deformation-fields "${vel[@]}" -o "$work/tools" --save deformation-gradient
+contains tools-defgrad err "--save deformation-gradient is not available in the GPU build"
+run tools-jacobian-disp 2 claire-tools deformation-fields "${vel[@]}" -o "$work/tools" --save jacobian \
+    --jacobian-from-displacement
+contains tools-jacobian-disp err "--jacobian-from-displacement is not available in the GPU build"
 
 # det(grad(y)) from the velocity: the same as claire's, with old and new names
 run tools-jacobian 0 claire-tools deformation-fields "${vel[@]}" -o "$work/tools" --save jacobian
@@ -286,15 +505,26 @@ run tools-transport-stats 0 claire-tools analyze --input "$work/tools/transporte
 max=$(awk '$1 == "max" && $2 == "value" {print $3; exit}' "$logs/tools-transport-stats.out")
 near "${max:-0}" 1 0.1 "tools-transport-stats: maximum of the transported image"
 
-# a registration of image files (on several ranks, the images used to be read as zeros); with the
-# default tolerance: on several ranks, the solver stalls near a relative gradient of 1.4e-2 for
-# this problem (see doc/README-RUNME.md)
+# a registration of image files (on several ranks, the images used to be read as zeros)
 mkdir -p "$work/files"
 run claire-files 0 claire --reference "$work/tools/transported.nii.gz" --template "$image" \
     -o "$work/files" --save deformed-template
 run claire-files-stats 0 claire-tools analyze --input "$work/files/deformed-template-image.nii.gz"
 max=$(awk '$1 == "max" && $2 == "value" {print $3; exit}' "$logs/claire-files-stats.out")
 near "${max:-0}" 1 0.1 "claire-files-stats: maximum of the deformed template image"
+# scale continuation with image files (on several ranks, the solver used to be set up only during
+# the first solve, and the first Hessian matvec stopped with an MPI error)
+run claire-files-scale-cont 0 claire --reference "$work/tools/transported.nii.gz" --template "$image" \
+    --scale-continuation
+contains claire-files-scale-cont out "solver converged"
+# --sigma: read for image files, but not with the scale continuation (its own widths)
+run claire-files-sigma 0 claire --reference "$work/tools/transported.nii.gz" --template "$image" \
+    --newton-max-iter 1 --sigma 2
+! grep -q "has no effect" "$logs/claire-files-sigma.err"
+check $? "claire-files-sigma: a warning for --sigma with image files"
+run claire-files-scale-cont-sigma 0 claire --reference "$work/tools/transported.nii.gz" --template "$image" \
+    --scale-continuation --newton-max-iter 1 --sigma 2
+contains claire-files-scale-cont-sigma err "warning: --sigma has no effect with --scale-continuation"
 
 # the other commands, into an output folder (resample and residual used to write to a doubled
 # path)
@@ -398,6 +628,31 @@ if [[ -x $bin/claire-test && -x $bin/claire-benchmark ]]; then
   contains test-typo err "did you mean regularization?"
   run benchmark-help 0 claire-benchmark --help
   contains benchmark-help out "Usage: claire-benchmark <benchmark> [options]"
+  # the FFT on a grid that the ranks do not divide evenly: the inverse of the forward FFT must
+  # give the input (on several ranks, through the exchange between the ranks)
+  run benchmark-fft 0 claire-benchmark fft --grid-size 30x24x20 --repeats 2
+  contains benchmark-fft out "forward (r2c)"
+  between "$(awk '/round trip/ {print $NF}' "$logs/benchmark-fft.out")" 0 1e-5 \
+    "benchmark-fft: relative error of the round trip"
+
+  # The same results on any number of ranks: the errors of the transport (forward with v and back
+  # with -v) and of v at the departure points must be those of one rank (within 1%), also if the
+  # ranks do not divide the grid evenly (30 planes on 4 ranks, 32 on 3). Previously, on several
+  # ranks: cubic Lagrange instead of B-spline interpolation (1.7e-3 and 2.3e-3 on 32^3), and on
+  # uneven x-slabs, points interpolated at wrong positions (errors of 0.25 and more).
+  # checkvalue <name> <check>: the value of the claire-test check of run <name>
+  checkvalue() {
+    awk -v c="$2" 'index($0, c) && /\[(PASS|FAIL)\]/ {print $(NF-2); exit}' "$logs/$1.out"
+  }
+  for g in 32x32x32:7.832617e-4:1.158031e-3 30x32x32:7.968302e-4:1.140544e-3; do
+    IFS=: read -r grid forward trajectory <<< "$g"
+    run "test-forward-$grid" 0 claire-test forward --grid-size "$grid"
+    near "$(checkvalue "test-forward-$grid" "forward solver: relative error")" "$forward" \
+      "$(awk -v v="$forward" 'BEGIN {print v/100}')" "test-forward-$grid: transport error (1 rank: $forward)"
+    run "test-trajectory-$grid" 0 claire-test trajectory --grid-size "$grid"
+    near "$(checkvalue "test-trajectory-$grid" "trajectory: v at departure points")" "$trajectory" \
+      "$(awk -v v="$trajectory" 'BEGIN {print v/100}')" "test-trajectory-$grid: error of v (1 rank: $trajectory)"
+  done
 fi
 
 echo "command line test summary: $checks checks, $failures failed (logs in $logs)"

@@ -94,10 +94,10 @@ static PetscErrorCode RelDiff(VecField* a, VecField* b, double s, VecField* work
  *  - the square root of the inverse, applied twice: hd v (used by the
  *                     symmetric and two-level preconditioners)
  * All of these are spectral and limited by round-off. The inverse checks
- * ignore the constant mode: for the full norms beta0 (-lap + beta1)^N, its
- * eigenvalue is beta0 beta1^N, so the inverse amplifies the round-off in the
- * mean by 1/beta1^N relative to v (1e8 for H2, 1e12 for H3 with the default
- * beta1 = 1e-4).
+ * ignore the constant mode: ApplyInverse is the preconditioner, which weights
+ * it by 1/beta0 for all norms (for the full norms beta0 (-lap + beta1)^N, the
+ * exact weight 1/(beta0 beta1^N) amplified the round-off in the mean by
+ * 1/beta1^N relative to v: 1e8 for H2, 1e12 for H3 with beta1 = 1e-4).
  *******************************************************************/
 PetscErrorCode TestRegularization(RegOpt *m_Opt) {
   PetscErrorCode ierr = 0;
@@ -111,10 +111,6 @@ PetscErrorCode TestRegularization(RegOpt *m_Opt) {
   RegNormType type0 = m_Opt->m_RegNorm.type;
   const double beta0 = m_Opt->m_RegNorm.beta[0];
   const double beta1 = m_Opt->m_RegNorm.beta[1];
-  // H3 is checked with a larger beta1: with the default 1e-4, its inverse amplifies the
-  // constant mode by 1e12, and in single precision the rounding of that constant in the
-  // inverse FFT already gives errors of 1e-2 (see above)
-  const double beta1h3 = std::max(beta1, 1E-2);
   const double hd = m_Opt->GetLebesgueMeasure();
   const double l2v = 3.*M_PI*M_PI*M_PI/2.;  // ||v||^2
   const double tol = RoundoffTol(100);
@@ -126,9 +122,9 @@ PetscErrorCode TestRegularization(RegOpt *m_Opt) {
     {H2,   "H2",   beta1,   pow(5. + beta1, 2.),     true},
 #ifdef REG_HAS_CUDA
     // the H3 functional is not implemented on the GPU (DifferentiationKernel::TrilaplacianFunctional)
-    {H3,   "H3",   beta1h3, pow(5. + beta1h3, 3.),   false},
+    {H3,   "H3",   beta1,   pow(5. + beta1, 3.),     false},
 #else
-    {H3,   "H3",   beta1h3, pow(5. + beta1h3, 3.),   true},
+    {H3,   "H3",   beta1,   pow(5. + beta1, 3.),     true},
 #endif
     {H1SN, "H1SN", beta1,   5.,                      true},
     {H2SN, "H2SN", beta1,   25.,                     true},

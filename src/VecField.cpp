@@ -229,7 +229,8 @@ PetscErrorCode VecField::ClearMemory() {
 
 
 /********************************************************************
- * @brief function to allocate vector field
+ * @brief use x (a flat petsc array with the three components) as the storage
+ * of the vector field
  *******************************************************************/
 PetscErrorCode VecField::SetVector(Vec x) {
     PetscErrorCode ierr = 0;
@@ -307,7 +308,7 @@ size_t VecField::GetSize() const {
 
 
 /********************************************************************
- * @brief function to allocate vector field
+ * @brief local and global size of a component
  *******************************************************************/
 PetscErrorCode VecField::GetSize(IntType& nl, IntType& ng) {
     PetscErrorCode ierr = 0;
@@ -1239,21 +1240,23 @@ PetscErrorCode VecField::WAXPY(ScalarType s, VecField* v, VecField* w) {
  *******************************************************************/
 PetscErrorCode VecField::Norm(Vec xnorm) {
     PetscErrorCode ierr = 0;
+
+    PetscFunctionBegin;
+
+#ifdef REG_HAS_CUDA
+    // previously not implemented on the GPU (--save velocity-norm wrote an uninitialized field)
+    ierr = VecFieldPointWiseNorm(xnorm, this->m_X1, this->m_X2, this->m_X3); CHKERRQ(ierr);
+#else
     IntType nl;
     const ScalarType *p_x1 = NULL, *p_x2 = NULL, *p_x3 = NULL;
     ScalarType *p_x = NULL;
-
-    PetscFunctionBegin;
 
     // get local size of vector field
     ierr = VecGetLocalSize(xnorm, &nl); CHKERRQ(ierr);
 
     ierr = this->GetArraysRead(p_x1, p_x2, p_x3); CHKERRQ(ierr);
     ierr = GetRawPointer(xnorm, &p_x); CHKERRQ(ierr);
-    
-#ifdef REG_HAS_CUDA
-    ierr = WrngMsg("Not implemented for CUDA"); CHKERRQ(ierr);
-#else
+
 #pragma omp parallel
 {
 #pragma omp for
@@ -1263,10 +1266,10 @@ PetscErrorCode VecField::Norm(Vec xnorm) {
                              + p_x3[i]*p_x3[i]);
     }
 }  // pragma omp parallel
-#endif
 
     ierr = RestoreRawPointer(xnorm, &p_x); CHKERRQ(ierr);
     ierr = this->RestoreArraysRead(p_x1, p_x2, p_x3); CHKERRQ(ierr);
+#endif
 
     PetscFunctionReturn(ierr);
 }

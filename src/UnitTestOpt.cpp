@@ -214,9 +214,11 @@ PetscErrorCode UnitTestOpt::Run() {
     ierr = UnitTest::TestRegularization(this); CHKERRQ(ierr);
     break;
   case TestType::Interpolate:
+    ierr = UnitTest::TestPeriodicWrap(this); CHKERRQ(ierr);
     if (nprocs == 1) {
       ierr = UnitTest::TestInterpolation(this); CHKERRQ(ierr);
     } else {
+      ierr = UnitTest::TestGhostExchange(this); CHKERRQ(ierr);
       ierr = UnitTest::TestInterpolationMultiGPU(this); CHKERRQ(ierr);
     }
     break;

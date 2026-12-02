@@ -127,17 +127,8 @@ PetscErrorCode CLAIREDivReg::EvaluateObjective(ScalarType* J, Vec v) {
         ierr = AllocateOnce(this->m_WorkScaField2, this->m_Opt, this->m_WorkVecField4->m_X2); CHKERRQ(ierr);
         ierr = AllocateOnce(this->m_WorkScaField3, this->m_Opt, this->m_WorkVecField4->m_X3); CHKERRQ(ierr);
         ierr = this->m_Regularization->SetWorkScaField(this->m_WorkScaField1); CHKERRQ(ierr);
-        if (this->m_Opt->m_Diff.diffPDE == FINITE && 
-            (this->m_Opt->m_RegNorm.type == H1 || this->m_Opt->m_RegNorm.type == H1SN)) {
-          ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
-          ierr = this->m_Regularization->SetDifferentiation(this->m_DifferentiationFD); CHKERRQ(ierr);
-        }
+        // spectral, as its gradient and Hessian (also with --pde-differentiation finite)
         ierr = this->m_Regularization->EvaluateFunctional(&Rv, this->m_VelocityField); CHKERRQ(ierr);
-        if (this->m_Opt->m_Diff.diffPDE == FINITE && 
-            (this->m_Opt->m_RegNorm.type == H1 || this->m_Opt->m_RegNorm.type == H1SN)) {
-          ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
-          ierr = this->m_Regularization->SetDifferentiation(this->m_Differentiation); CHKERRQ(ierr);
-        }
         // evaluate the regularization model for w = div(v)
         ierr = this->EvaluteRegularizationDIV(&Rw); CHKERRQ(ierr); CHKERRQ(ierr);
     }
@@ -166,10 +157,13 @@ PetscErrorCode CLAIREDivReg::EvaluateObjective(ScalarType* J, Vec v) {
 }
 
 /********************************************************************
- * @brief compute the body force
- * b = K[\int_0^1 \igrad m \lambda d t],
- * where K is an operator that projects v onto the manifold of
- * divergence free velocity fields
+ * @brief evaluates the penalty on w = div(v):
+ * Rw = betaw/2 (||grad w||^2 + ||w||^2). It is computed spectrally, also
+ * with --pde-differentiation finite: the gradient and the Hessian account
+ * for it through the spectral projection (ApplyProjection), and the
+ * objective has to be discretized like them. Previously, with finite,
+ * Rv and Rw were computed by finite differences, so that the objective
+ * did not match its gradient
  *******************************************************************/
 PetscErrorCode CLAIREDivReg::EvaluteRegularizationDIV(ScalarType* Rw) {
     PetscErrorCode ierr = 0;
@@ -189,13 +183,9 @@ PetscErrorCode CLAIREDivReg::EvaluteRegularizationDIV(ScalarType* Rw) {
     // get regularization weight
     betaw = this->m_Opt->m_RegNorm.beta[2];
 
-    //ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
+    ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
     Differentiation* diff = this->m_Differentiation;
-    if (this->m_Opt->m_Diff.diffPDE == FINITE) {
-      ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
-      diff = this->m_DifferentiationFD;
-    }
-        
+
     // compute \div(\vect{v})
     ierr = diff->Divergence(*this->m_WorkScaField1, this->m_VelocityField); CHKERRQ(ierr);
 

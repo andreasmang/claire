@@ -118,7 +118,6 @@ void RegOpt::Copy(const RegOpt& opt) {
     this->m_FFT.ostart[1] = opt.m_FFT.ostart[1];
     this->m_FFT.ostart[2] = opt.m_FFT.ostart[2];
 
-    this->m_Diff.diffReg = opt.m_Diff.diffReg;
     this->m_Diff.diffPDE = opt.m_Diff.diffPDE;
     this->m_Diff.fastLeray = opt.m_Diff.fastLeray;
 
@@ -191,6 +190,7 @@ void RegOpt::Copy(const RegOpt& opt) {
     this->m_KrylovMethod.h0init = opt.m_KrylovMethod.h0init;
 
     this->m_OptPara.maxiter = opt.m_OptPara.maxiter;
+    this->m_OptPara.maxiterset = opt.m_OptPara.maxiterset;
     this->m_OptPara.miniter = opt.m_OptPara.miniter;
     this->m_OptPara.gtolbound = opt.m_OptPara.gtolbound;
     this->m_OptPara.stopcond = opt.m_OptPara.stopcond;
@@ -288,6 +288,7 @@ void RegOpt::Copy(const RegOpt& opt) {
     this->m_Monitor.detdgradbound = opt.m_Monitor.detdgradbound;
     this->m_Monitor.jval = opt.m_Monitor.jval;
     this->m_Monitor.jval0 = opt.m_Monitor.jval0;
+    this->m_Monitor.jvalold = opt.m_Monitor.jvalold;
     this->m_Monitor.dval = opt.m_Monitor.dval;
     this->m_Monitor.dval0 = opt.m_Monitor.dval0;
     this->m_Monitor.rval = opt.m_Monitor.rval;
@@ -541,7 +542,6 @@ PetscErrorCode RegOpt::Initialize() {
   this->m_FFT_coarse = this->m_FFT;
 
     this->m_Diff.diffPDE = SPECTRAL;
-    this->m_Diff.diffReg = SPECTRAL;
     this->m_Diff.fastLeray = false;
 
     this->m_Domain = {};
@@ -682,6 +682,7 @@ PetscErrorCode RegOpt::Initialize() {
 //    this->m_OptPara.tol[2] = 1E-2;                    ///< grad rel tol ||g(x)||/||g(x0)|| < tol
     this->m_OptPara.tol[2] = 5E-2;                    ///< grad rel tol ||g(x)||/||g(x0)|| < tol
     this->m_OptPara.maxiter = 50;                     ///< max number of iterations
+    this->m_OptPara.maxiterset = false;               ///< reaching the default limit: not converged
     this->m_OptPara.iterbound = 250;                  ///< max number of iterations allowed
     this->m_OptPara.miniter = 0;                      ///< min number of iterations (used for inaccurate presolves)
     this->m_OptPara.gtolbound = 0.8;                  ///< min relative change of gradient (for loose stopping conditions)
@@ -790,6 +791,7 @@ PetscErrorCode RegOpt::Initialize() {
     this->m_Monitor.detdgradcomputed = false;
     this->m_Monitor.jval = 0.0;
     this->m_Monitor.jval0 = 0.0;
+    this->m_Monitor.jvalold = 0.0;
     this->m_Monitor.dval = 0.0;
     this->m_Monitor.dval0 = 0.0;
     this->m_Monitor.rval = 0.0;
@@ -1124,6 +1126,8 @@ PetscErrorCode RegOpt::SetPresetParameters() {
 
     this->Enter(__func__);
 
+    // the presets set the numbers of iterations: reaching them counts as converged
+    this->m_OptPara.maxiterset = true;
     if (this->m_SolveType == FAST_AGG) {
         // use fast and aggressive method
         this->m_RegNorm.type = H1SN;
@@ -1641,9 +1645,6 @@ PetscErrorCode RegOpt::DisplayOptions() {
             case ARMIJOLS:
                 std::cout << std::setw(align) << "armijo" << std::endl;
                 break;
-            case OWARMIJOLS:
-                std::cout << std::setw(align) << "armijo (orthant wise)" << std::endl;
-                break;
             case MTLS:
                 std::cout << std::setw(align) << "more thuente" << std::endl;
                 break;
@@ -2016,7 +2017,7 @@ PetscErrorCode RegOpt::StartTimer(TimerType id) {
 
 
 /********************************************************************
- * @brief stop setup timer (checks if running)
+ * @brief time of a running timer (error if it is not running)
  *******************************************************************/
 PetscErrorCode RegOpt::GetTimer(TimerType id, double& val) {
     PetscErrorCode ierr = 0;

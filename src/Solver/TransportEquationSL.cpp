@@ -259,7 +259,7 @@ PetscErrorCode TransportEquationSL::SolveInverseProblem() {
 }
 
 /********************************************************************
- * @brief solve the forward problem (i.e., the continuity equation)
+ * @brief solve the forward problem (the transport equation)
  *******************************************************************/
 PetscErrorCode TransportEquationSL::SolveStateEquation(VecField *v) {
     PetscErrorCode ierr = 0;
@@ -380,7 +380,7 @@ PetscErrorCode TransportEquationSL::SolveAdjointEquation() {
     //ierr = this->m_WorkScaField[0]->GetArrayWrite(kernel.pLx); CHKERRQ(ierr);
 
     // compute divergence of velocity field
-    ierr = this->m_Differentiation->Divergence(kernel.pDivV,  this->m_VelocityField); CHKERRQ(ierr);
+    ierr = this->DivergenceOperator()->Divergence(kernel.pDivV,  this->m_VelocityField); CHKERRQ(ierr);
         
     // compute divergence of velocity field at X
     if (!this->m_GradientState) {
@@ -524,7 +524,7 @@ PetscErrorCode TransportEquationSL::SolveAdjointEquation() {
 }
 
 /********************************************************************
- * @brief solve the adjoint problem
+ * @brief solve the incremental forward problem
  *******************************************************************/
 PetscErrorCode TransportEquationSL::SolveIncForwardProblem() {
     PetscErrorCode ierr = 0;
@@ -671,7 +671,7 @@ PetscErrorCode TransportEquationSL::SolveIncForwardProblem() {
 }
 
 /********************************************************************
- * @brief solve the adjoint problem
+ * @brief solve the incremental adjoint problem
  *******************************************************************/
 PetscErrorCode TransportEquationSL::SolveIncAdjointProblem() {
     PetscErrorCode ierr = 0;
@@ -741,7 +741,7 @@ PetscErrorCode TransportEquationSL::SolveIncAdjointEquationGN() {
 
     // compute divergence of velocity field
     //ierr = this->m_WorkScaField[1]->GetArrayWrite(kernel.pDivV); CHKERRQ(ierr);
-    //ierr = this->m_Differentiation->Divergence(kernel.pDivV,this->m_VelocityField); CHKERRQ(ierr);
+    //ierr = this->DivergenceOperator()->Divergence(kernel.pDivV,this->m_VelocityField); CHKERRQ(ierr);
     
     //ierr = this->m_WorkScaField[2]->GetArrayWrite(kernel.pDivVx); CHKERRQ(ierr);
     ierr = this->m_WorkScaField[1]->GetArrayWrite(kernel.pDivV); CHKERRQ(ierr);
@@ -754,7 +754,7 @@ PetscErrorCode TransportEquationSL::SolveIncAdjointEquationGN() {
     }
     
     // compute divergence of velocity field
-    ierr = this->m_Differentiation->Divergence(kernel.pDivV,  this->m_VelocityField); CHKERRQ(ierr);
+    ierr = this->DivergenceOperator()->Divergence(kernel.pDivV,  this->m_VelocityField); CHKERRQ(ierr);
 
     // evaluate div(v) along characteristic X
     ierr = this->m_SemiLagrangianMethod->Interpolate(kernel.pDivVx, kernel.pDivV, "adjoint"); CHKERRQ(ierr);

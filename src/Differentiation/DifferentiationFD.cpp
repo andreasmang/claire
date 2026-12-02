@@ -238,30 +238,10 @@ PetscErrorCode DifferentiationFD::Laplacian(ScalarType *l,
     PetscErrorCode ierr = 0;
     PetscFunctionBegin;
 
-    DebugGPUStartEvent("FD Laplacian");
-
-    ZeitGeist_define(FD_LAP);
-    ZeitGeist_tick(FD_LAP);
-
-#if defined(REG_HAS_MPICUDA) || defined(REG_HAS_CUDA)
-    if (this->m_Opt->rank_cnt > 1) {
-      //ierr = cudaMemcpy((void*)this->m_Work, (const void*)m, sizeof(ScalarType)*this->m_Opt->m_Domain.nl, cudaMemcpyDeviceToHost); CHKERRCUDA(ierr);
-      //share_ghost_layer(this->m_Opt, this->nghost, this->isize_g, this->m_Work, this->m_Ghost, this->m_GhostWork1, this->m_GhostWork2); 
-      //ierr = cudaMemcpy((void*)this->d_Ghost, (const void*)this->m_Ghost, this->nlghost*sizeof(ScalarType), cudaMemcpyHostToDevice); CHKERRCUDA(ierr);
-      //ierr = computeLaplacian(l, this->d_Ghost, this->mtex, this->m_Opt->m_Domain.isize, 1., true); CHKERRQ(ierr);
-      ZeitGeist_define(FD_COMM);
-      ZeitGeist_tick(FD_COMM);
-      this->m_GhostPlan->share_ghost_x(m, this->m_Ghost);
-      ZeitGeist_tock(FD_COMM);
-      ierr = computeLaplacian(l, this->m_Ghost, this->mtex, this->m_Opt->m_Domain.isize, isizeg, halo, this->m_Opt->m_Domain.hx, 1., true); CHKERRQ(ierr);
-    } else {
-      ierr = computeLaplacian(l, m, this->mtex, this->m_Opt->m_Domain.isize, isizeg, halo, this->m_Opt->m_Domain.hx, 1.); CHKERRQ(ierr);
-    }
-#else
+    // finite differences only for first-order derivatives: the second-order operators and the
+    // inverses of the regularization operators are spectral (DifferentiationSM); the option
+    // --regularization-differentiation finite is rejected
     ierr = DebugNotImplemented(); CHKERRQ(ierr);
-#endif
-    ZeitGeist_tock(FD_LAP);
-    DebugGPUStopEvent();
 
     PetscFunctionReturn(ierr);
 }
@@ -277,40 +257,12 @@ PetscErrorCode DifferentiationFD::Laplacian(ScalarType *l1,
                                             const ScalarType *v2,
                                             const ScalarType *v3) {
     PetscErrorCode ierr = 0;
-    const ScalarType *pv[3] = {nullptr, nullptr, nullptr};
-    ScalarType *pl[3] = {nullptr, nullptr, nullptr};
-
     PetscFunctionBegin;
-    
-    DebugGPUStartEvent("FD Laplacian");
-    
-    pv[0] = v1;
-    pv[1] = v2;
-    pv[2] = v3;
-    pl[0] = l1;
-    pl[1] = l2;
-    pl[2] = l3;
 
-    ZeitGeist_define(FD_LAP);
-    ZeitGeist_tick(FD_LAP);
-
-    for (int i=0; i<3; i++) {
-#if defined(REG_HAS_MPICUDA) || defined(REG_HAS_CUDA)
-      if (this->m_Opt->rank_cnt > 1) {
-        //ierr = cudaMemcpy((void*)this->m_Work, (const void*)pv[i], sizeof(ScalarType)*this->m_Opt->m_Domain.nl, cudaMemcpyDeviceToHost); CHKERRCUDA(ierr);
-        //share_ghost_layer(this->m_Opt, this->nghost, this->isize_g, this->m_Work, this->m_Ghost, this->m_GhostWork1, this->m_GhostWork2); 
-        //ierr = cudaMemcpy((void*)this->d_Ghost, (const void*)this->m_Ghost, this->nlghost*sizeof(ScalarType), cudaMemcpyHostToDevice); CHKERRCUDA(ierr);
-        //ierr = computeLaplacian(pl[i], this->d_Ghost, this->mtex, this->m_Opt->m_Domain.isize, 1., true); CHKERRQ(ierr);
-        ierr = DebugNotImplemented(); CHKERRQ(ierr);
-      } else {
-        ierr = computeLaplacian(pl[i], pv[i], this->mtex, this->m_Opt->m_Domain.isize,  isizeg, halo, this->m_Opt->m_Domain.hx, 1.); CHKERRQ(ierr);
-      }
-#else
-      ierr = DebugNotImplemented(); CHKERRQ(ierr);
-#endif
-    }
-    ZeitGeist_tock(FD_LAP);
-    DebugGPUStopEvent();
+    // finite differences only for first-order derivatives: the second-order operators and the
+    // inverses of the regularization operators are spectral (DifferentiationSM); the option
+    // --regularization-differentiation finite is rejected
+    ierr = DebugNotImplemented(); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
 }
@@ -432,42 +384,15 @@ PetscErrorCode DifferentiationFD::RegLapModOp(VecField* bv, VecField* v, ScalarT
 }
 
 PetscErrorCode DifferentiationFD::RegLapOp(VecField* bv, VecField* v, ScalarType b0, ScalarType b1) {
-  PetscErrorCode ierr = 0;
-  const ScalarType *pV[3] = {nullptr, nullptr, nullptr};
-  ScalarType *pBV[3] = {nullptr, nullptr, nullptr};
-  PetscFunctionBegin;
-  
-  DebugGPUStartEvent("FD Regularization");
+    PetscErrorCode ierr = 0;
+    PetscFunctionBegin;
 
-  ZeitGeist_define(FD_LAP);
-  ZeitGeist_tick(FD_LAP);
-  
-  ierr = v->GetArraysRead(pV); CHKERRQ(ierr);
-  ierr = bv->GetArraysWrite(pBV); CHKERRQ(ierr);
-#if defined(REG_HAS_MPICUDA) || defined(REG_HAS_CUDA)
-    if (this->m_Opt->rank_cnt > 1) {
-      for (int i=0; i<3; i++) {
-        //ierr = cudaMemcpy((void*)this->m_Work, (const void*)pV[i], sizeof(ScalarType)*this->m_Opt->m_Domain.nl, cudaMemcpyDeviceToHost); CHKERRCUDA(ierr);
-        //share_ghost_layer(this->m_Opt, this->nghost, this->isize_g, this->m_Work, this->m_Ghost, this->m_GhostWork1, this->m_GhostWork2); 
-        //ierr = cudaMemcpy((void*)this->d_Ghost, (const void*)this->m_Ghost, this->nlghost*sizeof(ScalarType), cudaMemcpyHostToDevice); CHKERRCUDA(ierr);
-        ierr = DebugNotImplemented(); CHKERRQ(ierr);
-        //ierr = computeLaplacian(pBV[i], this->d_Ghost, this->mtex, this->m_Opt->m_Domain.isize, -b0, true); CHKERRQ(ierr);
-      }
-    } else {
-      for (int i=0; i<3; i++) {
-        ierr = computeLaplacian(pBV[i], pV[i], this->mtex, this->m_Opt->m_Domain.isize, isizeg, halo, this->m_Opt->m_Domain.hx, -b0); CHKERRQ(ierr);
-      }
-    }
-#else
-  ierr = DebugNotImplemented(); CHKERRQ(ierr);
-#endif
-  ierr = v->RestoreArrays(); CHKERRQ(ierr);
-  ierr = bv->RestoreArrays(); CHKERRQ(ierr);
+    // finite differences only for first-order derivatives: the second-order operators and the
+    // inverses of the regularization operators are spectral (DifferentiationSM); the option
+    // --regularization-differentiation finite is rejected
+    ierr = DebugNotImplemented(); CHKERRQ(ierr);
 
-  ZeitGeist_tock(FD_LAP);
-  DebugGPUStopEvent();
-  
-  PetscFunctionReturn(ierr);
+    PetscFunctionReturn(ierr);
 }
 
 PetscErrorCode DifferentiationFD::RegBiLapOp(VecField* bv, VecField* v, ScalarType b0, ScalarType b1) {
@@ -496,48 +421,15 @@ PetscErrorCode DifferentiationFD::RegTriLapFunc(VecField* bv, VecField* v, Scala
 }
 
 PetscErrorCode DifferentiationFD::InvRegLapOp(VecField* bv, VecField* v, bool usesqrt, ScalarType b0, ScalarType b1) {
-  PetscErrorCode ierr = 0;
-  const ScalarType *pV[3] = {nullptr, nullptr, nullptr};
-  ScalarType *pBV[3] = {nullptr, nullptr, nullptr};
-  PetscFunctionBegin;
+    PetscErrorCode ierr = 0;
+    PetscFunctionBegin;
 
-  ZeitGeist_define(FD_INVREG);
-  ZeitGeist_tick(FD_INVREG);
-  
-  ierr = Assert(this->m_tmp != nullptr, "nullptr"); CHKERRQ(ierr);
-  
-  ScalarType *hx = this->m_Opt->m_Domain.hx;
-  ScalarType aii = b0*205./75. * (1./(hx[0]*hx[0]) + 1./(hx[1]*hx[1]) + 1./(hx[2]*hx[2]));
-  
-  ierr = bv->SetValue(0); CHKERRQ(ierr);
-  for (IntType iter=0; iter<2000; iter++) {
-    ierr = bv->GetArraysRead(pV); CHKERRQ(ierr);
-    ierr = this->m_tmp->GetArraysWrite(pBV); CHKERRQ(ierr);
-#if defined(REG_HAS_MPICUDA) || defined(REG_HAS_CUDA)
-    if (this->m_Opt->rank_cnt > 1) {
-      for (int i=0; i<3; i++) {
-        //ierr = cudaMemcpy((void*)this->m_Work, (const void*)pV[i], sizeof(ScalarType)*this->m_Opt->m_Domain.nl, cudaMemcpyDeviceToHost); CHKERRCUDA(ierr);
-        //share_ghost_layer(this->m_Opt, this->nghost, this->isize_g, this->m_Work, this->m_Ghost, this->m_GhostWork1, this->m_GhostWork2); 
-        //ierr = cudaMemcpy((void*)this->d_Ghost, (const void*)this->m_Ghost, this->nlghost*sizeof(ScalarType), cudaMemcpyHostToDevice); CHKERRCUDA(ierr);
-        ierr = DebugNotImplemented(); CHKERRQ(ierr);
-        //ierr = computeLaplacian(pBV[i], this->d_Ghost, this->mtex, this->m_Opt->m_Domain.isize, b0, true); CHKERRQ(ierr);
-      }
-    } else {
-      for (int i=0; i<3; i++) {
-        ierr = computeLaplacian(pBV[i], pV[i], this->mtex, this->m_Opt->m_Domain.isize,  isizeg, halo, this->m_Opt->m_Domain.hx, b0); CHKERRQ(ierr);
-      }
-    }
-#else
-      ierr = DebugNotImplemented(); CHKERRQ(ierr);
-#endif
-    ierr = this->m_tmp->RestoreArrays(); CHKERRQ(ierr);
-    ierr = bv->RestoreArrays(); CHKERRQ(ierr);
-    ierr = this->m_tmp->AXPY(1., v);
-  }
-    ierr = bv->AXPY(0.1/aii, this->m_tmp);
-  ZeitGeist_tock(FD_INVREG);
+    // finite differences only for first-order derivatives: the second-order operators and the
+    // inverses of the regularization operators are spectral (DifferentiationSM); the option
+    // --regularization-differentiation finite is rejected
+    ierr = DebugNotImplemented(); CHKERRQ(ierr);
 
-  PetscFunctionReturn(ierr);
+    PetscFunctionReturn(ierr);
 }
 
 PetscErrorCode DifferentiationFD::InvRegBiLapOp(VecField* bv, VecField* v, bool usesqrt, ScalarType b0, ScalarType b1) {

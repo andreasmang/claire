@@ -168,7 +168,7 @@ PetscErrorCode MultiLevelPyramid::ClearMemory() {
 
 
 /********************************************************************
- * @brief set read write operator
+ * @brief set the preprocessing operators (restriction of the data)
  *******************************************************************/
 PetscErrorCode MultiLevelPyramid::SetPreProc(Preprocessing* pointer) {
     PetscErrorCode ierr = 0;
@@ -281,7 +281,7 @@ PetscErrorCode MultiLevelPyramid::AllocatePyramid() {
 
 
 /********************************************************************
- * @brief allocate entire pyramid
+ * @brief copy x to the given level of the pyramid
  *******************************************************************/
 PetscErrorCode MultiLevelPyramid::SetData(Vec x, int level) {
     PetscErrorCode ierr = 0;

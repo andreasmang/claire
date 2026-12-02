@@ -22,10 +22,14 @@ deps/libs-intel/
 results/
 environment_vars.sh
 env_source.sh
-# local scripts; scripts/test-cli.sh and scripts/test-pyclaire.py are part of the tests (make test)
+# local scripts; scripts/test-cli.sh and scripts/test-pyclaire.py are part of the tests (make test),
+# scripts/test-memcheck.sh runs them under compute-sanitizer (make test-memcheck),
+# scripts/benchmark-images.sh compares registrations of real images
 scripts/*
 !scripts/test-cli.sh
 !scripts/test-pyclaire.py
+!scripts/benchmark-images.sh
+!scripts/test-memcheck.sh
 bingpu/
 *.nvprof
 compile

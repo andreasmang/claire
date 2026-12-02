@@ -121,7 +121,8 @@ template<typename T> MPIcuFFT<T>::MPIcuFFT(MPI_Comm comm, bool cuda_aware)
   recv_req.resize(pcnt, MPI_REQUEST_NULL);
   
   comm_mode = Peer;
-  
+  resetTimers();
+
   if (pcnt%2 == 1) {
     for (int i=0; i<pcnt; ++i)
       if ((pcnt + i - pidx)%pcnt != pidx)
@@ -145,6 +146,25 @@ template<typename T> MPIcuFFT<T>::~MPIcuFFT() {
   if (planR2C) cudaCheck(cufftDestroy(planR2C));
   if (planC2R) cudaCheck(cufftDestroy(planC2R));
   if (planC2C) cudaCheck(cufftDestroy(planC2C));
+}
+
+template<typename T> void MPIcuFFT<T>::resetTimers() {
+  for (int i=0; i<2; ++i) {
+    time_total[i] = 0;
+    time_comm[i] = 0;
+    calls[i] = 0;
+  }
+}
+
+template<typename T> size_t MPIcuFFT<T>::getSendBytes(int dir) const {
+  if (fft3d) return 0;
+  size_t n = 0;
+  for (int p=0; p<pcnt; ++p) {
+    if (p == pidx) continue;
+    // the blocks of MPI_Isend in execR2C and execC2R
+    n += (dir == 0 ? isizex[pidx]*osizey[p] : isizex[p]*osizey[pidx])*osizez;
+  }
+  return n*2*sizeof(T);
 }
 
 template<typename T> size_t MPIcuFFT<T>::getSizes(const size_t* nx,
@@ -282,6 +302,7 @@ template<typename T> void MPIcuFFT<T>::setWorkArea(void *device, void *host) {
 
 template<typename T> void MPIcuFFT<T>::execR2C(void *out, const void *in) {
   if (!initialized) return;
+  const double t0 = MPI_Wtime();
   using R_t = typename cuFFT<T>::R_t;
   using C_t = typename cuFFT<T>::C_t;
   R_t *real    = cuFFT<T>::real(in);
@@ -325,6 +346,7 @@ template<typename T> void MPIcuFFT<T>::execR2C(void *out, const void *in) {
       cudaCheck(cudaDeviceSynchronize());
     }
     ZeitGeist_tock(r2c_2dfft);
+    const double tc = MPI_Wtime();
     if (comm_mode == Peer) {
       ZeitGeist_define(r2c_comm);
       ZeitGeist_tick(r2c_comm);
@@ -399,6 +421,7 @@ template<typename T> void MPIcuFFT<T>::execR2C(void *out, const void *in) {
       cudaCheck(cudaDeviceSynchronize());
       ZeitGeist_tock(r2c_comm);
     }
+    time_comm[0] += MPI_Wtime() - tc;
     ZeitGeist_define(r2c_1dfft);
     ZeitGeist_tick(r2c_1dfft);
 
@@ -421,13 +444,18 @@ template<typename T> void MPIcuFFT<T>::execR2C(void *out, const void *in) {
     cudaCheck(cudaDeviceSynchronize());
     ZeitGeist_tock(r2c_1dfft);
     if (comm_mode == Peer) {
+      const double tw = MPI_Wtime();
       MPI_Waitall(pcnt, send_req.data(), MPI_STATUSES_IGNORE);
+      time_comm[0] += MPI_Wtime() - tw;
     }
   }
+  time_total[0] += MPI_Wtime() - t0;
+  ++calls[0];
 }
 
 template<typename T> void MPIcuFFT<T>::execC2R(void *out, const void *in) {
   if (!initialized) return;
+  const double t0 = MPI_Wtime();
   using R_t = typename cuFFT<T>::R_t;
   using C_t = typename cuFFT<T>::C_t;
   R_t *real    = cuFFT<T>::real(out);
@@ -457,6 +485,7 @@ template<typename T> void MPIcuFFT<T>::execC2R(void *out, const void *in) {
     cudaCheck(cuFFT<T>::execC2C(planC2C, complex, temp_ptr, CUFFT_INVERSE));
     cudaCheck(cudaDeviceSynchronize());
     ZeitGeist_tock(c2r_1dfft);
+    const double tc = MPI_Wtime();
     if (comm_mode == Peer) {
       ZeitGeist_define(c2r_comm);
       ZeitGeist_tick(c2r_comm);
@@ -525,7 +554,8 @@ template<typename T> void MPIcuFFT<T>::execC2R(void *out, const void *in) {
       cudaCheck(cudaDeviceSynchronize());
       ZeitGeist_tock(c2r_comm);
     }
-    
+    time_comm[1] += MPI_Wtime() - tc;
+
 #ifdef COPY_FILTER
     reg::SpectralKernel kernel;
     kernel.nx[0] = isizex[pidx];
@@ -551,9 +581,13 @@ template<typename T> void MPIcuFFT<T>::execC2R(void *out, const void *in) {
     }
     ZeitGeist_tock(c2r_2dfft);
     if (comm_mode == Peer) {
+      const double tw = MPI_Wtime();
       MPI_Waitall(pcnt, send_req.data(), MPI_STATUSES_IGNORE);
+      time_comm[1] += MPI_Wtime() - tw;
     }
   }
+  time_total[1] += MPI_Wtime() - t0;
+  ++calls[1];
 }
 
 template<typename T> void MPIcuFFT<T>::changeSize(void *out, const void *in, MPIcuFFT<T>* fft_coarse, changeType_e dir, bool clear_output) {

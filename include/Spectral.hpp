@@ -64,6 +64,11 @@ class Spectral {
     
     ComplexType *m_WorkSpace; // 3*nalloc > 3*N
     VecField* m_WorkVecField;
+
+#ifdef REG_HAS_CUDA
+    /*! the FFT plan (its run times and the bytes it sends: claire-benchmark fft) */
+    inline MPIcuFFT<ScalarType>* GetPlan() { return this->m_plan; }
+#endif
  protected:
     PetscErrorCode Initialize();
     PetscErrorCode ClearMemory();

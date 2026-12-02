@@ -90,12 +90,18 @@ class CLAIREInterface {
     PetscErrorCode RunSolverGridCont();
     PetscErrorCode RunSolverScaleCont();
     PetscErrorCode RunSolverRegParaCont();
-    PetscErrorCode RunSolverRegParaContBinarySearch(); // binary search only for \beta_v for a fixed \beta_w
-    PetscErrorCode RunSolverRegParaContBinarySearch2D(); // reduction search for \beta_w in the outer loop and binary search for \beta_v in the inner loop (both searches guided by jacobian bounds)
-    PetscErrorCode RunSolverRegParaContBinarySearch2Dv2(); // reduction search for \beta_w in the outer loop and binary search for \beta_v in the inner loop (both searches guided by jacobian bounds)
-    PetscErrorCode RunSolverRegParaContReductSearch();
-    PetscErrorCode RunSolverRegParaContReduction();
-    PetscErrorCode RunSolverRegParaContReduction2D();
+    // parameter continuation (--beta-target, --beta-search; see CLAIREInterface.cpp)
+    PetscErrorCode RunSolverRegParaContBinarySearch();         // --beta-search binary
+    PetscErrorCode RunSolverRegParaContBinarySearchBetaDiv();  // --beta-search binary-beta-div
+    PetscErrorCode RunSolverRegParaContReductSearch();         // --beta-search reduce
+    PetscErrorCode RunSolverRegParaContReduction(bool betadiv); // --beta-target (and --beta-div-target)
+    PetscErrorCode SearchBetaBinary(VecField* best, ScalarType& betastar, ScalarType& betalast, bool& found,
+                                    bool& foundconverged, int& level, const std::string& suffix, bool spectrum);
+    PetscErrorCode SolveTrial(const std::string& msg, bool init, bool& converged);
+    PetscErrorCode CheckTrial(Vec& x, bool& boundreached, bool spectrum);
+    PetscErrorCode KeepTrial(Vec x, VecField* best);
+    PetscErrorCode FinishSearch(VecField* best, ScalarType betav, ScalarType betadiv, bool div, bool found,
+                                bool foundconverged);
 
     PetscErrorCode ProlongVelocityField(VecField*&, int);
 
@@ -120,6 +126,10 @@ class CLAIREInterface {
     bool m_IsReferenceSet;  ///< flag: delete the reference image (allocated locally)
     bool m_IsMaskSet;       ///< flag: delete the mask image (allocated locally)
     bool m_DeleteSolution;  ///< flag: delete the solution vector (allocated locally)
+
+    // the solve of the solution that a search keeps (KeepTrial), reported for it (FinishSearch)
+    std::string m_KeptCriteria;  ///< its convergence criteria
+    Monitor m_KeptMonitor;       ///< its objective, mismatch and gradient norm
 };
 
 

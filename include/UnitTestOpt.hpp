@@ -76,6 +76,8 @@ namespace UnitTest {
   
   PetscErrorCode TestInterpolation(RegOpt *m_Opt);
   PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt);
+  PetscErrorCode TestGhostExchange(RegOpt *m_Opt);
+  PetscErrorCode TestPeriodicWrap(RegOpt *m_Opt);
   PetscErrorCode TestVectorFieldInterpolationMultiGPU(RegOpt *m_Opt);
   PetscErrorCode TestForwardSolver(UnitTestOpt *m_Opt);
   PetscErrorCode TestTrajectory(RegOpt *m_Opt);

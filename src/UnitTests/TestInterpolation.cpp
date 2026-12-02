@@ -24,6 +24,10 @@
 #include <sstream>
 #include <fstream>
 #include <math.h>
+#include <cmath>
+#include <limits>
+#include <utility>
+#include <vector>
 #include <time.h>
 #include "UnitTestOpt.hpp"
 #include "interp3.hpp"
@@ -351,6 +355,109 @@ PetscErrorCode TestInterpolation(RegOpt *m_Opt) {
   PetscFunctionReturn(ierr);
 }
 
+/********************************************************************
+ * @brief the ghost array of GhostPlan::share_ghost_x on every rank:
+ * the planes istart-g, ..., istart+isize+g-1 (mod nx) for ghost
+ * widths g of 1, 3, 4 (finite differences), 10 (cubic B-spline
+ * interpolation) and 3 more than the largest x-slab (the ghost planes
+ * of a side then come from several ranks)
+ *******************************************************************/
+PetscErrorCode TestGhostExchange(RegOpt *m_Opt) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+
+  const IntType n0 = m_Opt->m_Domain.nx[0];
+  const IntType isize0 = m_Opt->m_Domain.isize[0];
+  const IntType istart0 = m_Opt->m_Domain.istart[0];
+  const IntType plane = m_Opt->m_Domain.isize[1]*m_Opt->m_Domain.isize[2];
+  const IntType nl = isize0*plane;
+
+  // the value of a point: its index in the global grid (both sides convert it to ScalarType)
+  std::vector<ScalarType> local(nl);
+  for (IntType i = 0; i < isize0; ++i) {
+    for (IntType k = 0; k < plane; ++k) local[i*plane + k] = static_cast<ScalarType>((istart0 + i)*plane + k);
+  }
+  ScalarType* data = nullptr;
+  cudaMalloc((void**)&data, nl*sizeof(ScalarType));
+  cudaMemcpy(data, local.data(), nl*sizeof(ScalarType), cudaMemcpyHostToDevice);
+
+  long maxsize = static_cast<long>(isize0);
+  MPI_Allreduce(MPI_IN_PLACE, &maxsize, 1, MPI_LONG, MPI_MAX, PETSC_COMM_WORLD);
+  const int widths[] = {1, 3, 4, gpuInterpGhostWidth(3), static_cast<int>(maxsize) + 3};
+  long wrong = 0;
+  for (int g : widths) {
+    GhostPlan* plan = nullptr;
+    ierr = AllocateOnce(plan, m_Opt, static_cast<IntType>(g)); CHKERRQ(ierr);
+    IntType isize_g[3], istart_g[3];
+    const size_t bytes = plan->get_ghost_local_size_x(isize_g, istart_g);
+    ScalarType* ghost = nullptr;
+    cudaMalloc((void**)&ghost, bytes);
+    plan->share_ghost_x(data, ghost);
+    std::vector<ScalarType> result(isize_g[0]*plane);
+    cudaMemcpy(result.data(), ghost, result.size()*sizeof(ScalarType), cudaMemcpyDeviceToHost);
+    for (IntType j = 0; j < isize_g[0]; ++j) {
+      const IntType i = ((istart0 - g + j)%n0 + n0)%n0;
+      for (IntType k = 0; k < plane; ++k) {
+        if (result[j*plane + k] != static_cast<ScalarType>(i*plane + k)) ++wrong;
+      }
+    }
+    cudaFree(ghost);
+    ierr = Free(plan); CHKERRQ(ierr);
+  }
+  MPI_Allreduce(MPI_IN_PLACE, &wrong, 1, MPI_LONG, MPI_SUM, PETSC_COMM_WORLD);
+  std::stringstream ss;
+  ss << "ghost exchange: widths 1, 3, 4, " << gpuInterpGhostWidth(3) << ", " << maxsize + 3
+     << " (x-slabs of at most " << maxsize << " planes)";
+  ierr = Msg(ss.str()); CHKERRQ(ierr);
+  // previously, a width larger than the x-slab of a neighbor left the ghost planes unset
+  ierr = Check("ghost exchange: wrong values in the ghost arrays", static_cast<double>(wrong), 0); CHKERRQ(ierr);
+
+  cudaFree(data);
+  PetscFunctionReturn(ierr);
+}
+
+/********************************************************************
+ * @brief the periodic wrap of the query points on several ranks
+ * (enforcePeriodicity): coordinates in (-h, 1) are kept, others are
+ * mapped into [0, 1), inf and nan give nan. Previously the wrap was a
+ * loop that did not end for coordinates >= 2^24 in magnitude or inf
+ * (this test then does not finish)
+ *******************************************************************/
+PetscErrorCode TestPeriodicWrap(RegOpt *m_Opt) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+
+  const ScalarType h = 1.0/32.0, nan = std::numeric_limits<ScalarType>::quiet_NaN();
+  const ScalarType inf = std::numeric_limits<ScalarType>::infinity();
+  // pairs of coordinate and expected result (all exact in single precision)
+  const std::vector<std::pair<ScalarType, ScalarType>> cases = {
+    {0.25, 0.25}, {-0.5*h, -0.5*h}, {1 - 0.5*h, 1 - 0.5*h}, {-h, 1 - h}, {1, 0}, {-0.75, 0.25},
+    {1.5, 0.5}, {-3.25, 0.75}, {7.75, 0.75}, {16777216.0, 0}, {-16777218.0, 0}, {1e30, 0},
+    {inf, nan}, {-inf, nan}, {nan, nan}};
+  const int n = static_cast<int>(cases.size());
+  std::vector<ScalarType> x(n);
+  for (int i = 0; i < n; ++i) x[i] = cases[i].first;
+  ScalarType* d = nullptr;
+  cudaMalloc((void**)&d, 3*n*sizeof(ScalarType));
+  for (int k = 0; k < 3; ++k) cudaMemcpy(d + k*n, x.data(), n*sizeof(ScalarType), cudaMemcpyHostToDevice);
+  ScalarType hh[3] = {h, h, h};
+  enforcePeriodicity(d, d + n, d + 2*n, hh, n);
+  std::vector<ScalarType> r(3*n);
+  cudaMemcpy(r.data(), d, 3*n*sizeof(ScalarType), cudaMemcpyDeviceToHost);
+  cudaFree(d);
+
+  int wrong = 0;
+  for (int k = 0; k < 3; ++k) {
+    for (int i = 0; i < n; ++i) {
+      const ScalarType e = cases[i].second, v = r[k*n + i];
+      if (std::isnan(e) ? !std::isnan(v) : v != e) ++wrong;
+    }
+  }
+  ierr = Check("periodic wrap: wrong coordinates (of 45)", static_cast<double>(wrong), 0); CHKERRQ(ierr);
+
+  PetscFunctionReturn(ierr);
+}
+
 /********************************************************************************************************************/
 PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
   PetscErrorCode ierr = 0;
@@ -365,7 +472,9 @@ PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
   ScalarType hx[3], scale;
   double error=0, max=0, linf=0, global_linf=0;
   ScalarType m_GPUtime;
-  int nghost = 3;
+  // as in claire: cubic B-spline interpolation with its ghost planes (previously 3 ghost planes and
+  // cubic Lagrange interpolation)
+  int nghost = gpuInterpGhostWidth(m_Opt->m_PDESolver.iporder);
   IntType isize_g[3], istart_g[3];
   IntType nlghost = 1;
   double timers[4] = {0,0,0,0};
@@ -421,10 +530,15 @@ PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
   ierr = VecCreate(fout, nl, ng);  CHKERRQ(ierr);
 
   // create ghost plan
-  AllocateOnce(ghost_plan, m_Opt, m_Opt->m_PDESolver.iporder);
+  AllocateOnce(ghost_plan, m_Opt, nghost);
   size_t g_alloc_max = ghost_plan->get_ghost_local_size_x(isize_g, istart_g);
   cudaMalloc((void**)&p_fghost, g_alloc_max);
   nlghost = isize_g[0]*isize_g[1]*isize_g[2];
+  if (m_Opt->m_PDESolver.iporder == 3) {
+    // the prefilter of the B-spline
+    cudaMalloc((void**)&m_tmpInterpol1, nlghost*sizeof(ScalarType));
+    cudaMalloc((void**)&m_tmpInterpol2, nlghost*sizeof(ScalarType));
+  }
     
   if (m_Opt->m_Verbosity > 2) {
     printScalar(g_alloc_max, "g_alloc_max");
@@ -552,10 +666,12 @@ PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
   printOnMaster(ss.str());
   ss.str("");
   // f = (sin^2(8x) + sin^2(2y) + sin^2(4z))/3 at deformed grid points (initializeGrid, caseid 0);
-  // sin^2(8x) is at the Nyquist frequency of a 32^3 grid. Baseline on 32^3 (2 and 4 ranks):
-  // RMS 1.9e-2, max 3.7e-2; on 64^3: RMS 9.6e-3, max 1.6e-2
-  ierr = Check("interpolation (multi-rank): RMS error", global_error, 5E-2); CHKERRQ(ierr);
-  ierr = Check("interpolation (multi-rank): max error", global_linf, 1E-1); CHKERRQ(ierr);
+  // sin^2(8x) is at the Nyquist frequency of a 32^3 grid (and above it for fewer than 32 planes in
+  // x, e.g., 30x32x32: RMS 6.4e-2). Baseline on 32^3 (2, 3 and 4 ranks): RMS 2.6e-3, max 7.1e-3;
+  // on 64^3: RMS 2.2e-3. The tolerances fail cubic Lagrange interpolation (used on more than one
+  // rank before: RMS 1.9e-2, max 3.7e-2 on 32^3)
+  ierr = Check("interpolation (multi-rank): RMS error", global_error, 1E-2); CHKERRQ(ierr);
+  ierr = Check("interpolation (multi-rank): max error", global_linf, 2E-2); CHKERRQ(ierr);
   
   bool write_to_file = false;
   
@@ -595,6 +711,8 @@ PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
     cudaFree(p_fghost);
     p_fghost = nullptr;
   }
+  if (m_tmpInterpol1 != nullptr) cudaFree(m_tmpInterpol1);
+  if (m_tmpInterpol2 != nullptr) cudaFree(m_tmpInterpol2);
   
   PetscFunctionReturn(ierr);
 }

@@ -8,7 +8,7 @@ CLAIRE's programs follow the GNU conventions for command line options:
 * `--` ends the options
 * `-h`/`--help` shows the common options (with examples), `--help-all` all options and their old names, `--version` the version and the build configuration; `claire-tools <command> --help` shows the options of one command and an example. The help uses the width of the terminal (60 to 100 columns; otherwise `$COLUMNS`, or 80)
 * `--config <file>` reads options from a file (same syntax, `#` starts a comment; a config file may also give the command of `claire-tools`, `claire-test` and `claire-benchmark`); the options are applied where `--config` appears, so options given after it override those in the file; `--print-config` prints the settings in this format
-* exit codes: 0 success, 1 failure while running, 2 invalid command line or config file, 3 the solver did not converge (`claire` prints "solver not converged", e.g., when the line search fails; stopping at `--newton-max-iter` counts as converged, as in the output of `claire`)
+* exit codes: 0 success, 1 failure while running, 2 invalid command line or config file, 3 the solver did not converge (`claire` prints "solver not converged", e.g., when the line search fails; stopping at the iteration limit counts as converged only if it was set with `--newton-max-iter`, `--presolve-max-iter` or `--preset`, not at the default limit of 50 iterations)
 * errors and warnings go to stderr; colors (and bold text in the help) only on a terminal and not if `NO_COLOR` is set
 * not supported (unlike `getopt`): bundled short options (`-vv`; use `-v -v`), values attached to short options (`-oout/`; use `-o out/`), abbreviated long options (`--grid` for `--grid-size`)
 
@@ -39,9 +39,9 @@ The programs are `claire` (registration), `claire-tools` (post-processing; one c
 | `-objwts <w1,...>` | `--component-weights <w1,...>` | |
 | `-nc <int>` | `--components <int>` | synthetic problems (with images, the number of files) |
 | `-v1`, `-v2`, `-v3 <file>` | `--velocity-x1`, `--velocity-x2`, `--velocity-x3 <file>` | initial guess |
-| `-sigma <int>[x<int>x<int>]` | `--sigma <dbl>[x<dbl>x<dbl>]` | smoothing of the input images (voxels) |
-| `-disablesmoothing` | `--no-smoothing` | |
-| `-disablerescaling` | `--no-rescaling` | intensities are rescaled to [0,1] by default |
+| `-sigma <int>[x<int>x<int>]` | `--sigma <dbl>[x<dbl>x<dbl>]` | smoothing of the input images (voxels); images from files, not with `--scale-continuation` (it smooths with sigma 32, 16, 8, 4, 2, 1) |
+| `-disablesmoothing` | `--no-smoothing` | images from files, not with `--scale-continuation` |
+| `-disablerescaling` | `--no-rescaling` | intensities of images from files are rescaled to [0,1] by default |
 | `-probmaps` | `--probability-maps` | |
 
 ### Output
@@ -50,7 +50,7 @@ The programs are `claire` (registration), `claire-tools` (post-processing; one c
 | `-x <path>` | `-o, --output <path>` | folder or prefix (see above) |
 | `-format <type>` | `--format <type>` | `nifti`, `netcdf`, `binary`; `hdf5` was accepted but writing failed |
 | `-velocity` | `--save velocity` | |
-| `-defgrad` | `--save deformation-gradient` | |
+| `-defgrad` | `--save deformation-gradient` | not available in the GPU build (exit code 2) |
 | `-detdefgrad` | `--save jacobian` | det(grad(y)) |
 | `-defmap` | `--save deformation-map` | |
 | `-deffield` | `--save displacement` | also writes its norm |
@@ -75,11 +75,10 @@ The values of `--save` and `--log` can be combined: `--save velocity,deformed-te
 ### Regularization and distance
 | old | new | values (old values still accepted) |
 |---|---|---|
-| `-regnorm <type>` | `--regularization <type>` | `h1-seminorm` (`h1s`, `h1sn`), `h2-seminorm` (`h2s`, `h2sn`), `h3-seminorm` (`h3s`, `h3sn`), `h1-norm` (`h1`), `h2-norm` (`h2`), `h3-norm` (`h3`), `h1-seminorm-div` (`h1s-div`; default), `h1-seminorm-stokes` (`h1s-stokes`), `l2-norm` (`l2`) |
+| `-regnorm <type>` | `--regularization <type>` | `h1-seminorm` (`h1s`, `h1sn`), `h2-seminorm` (`h2s`, `h2sn`), `h3-seminorm` (`h3s`, `h3sn`), `h1-norm` (`h1`), `h2-norm` (`h2`), `h3-norm` (`h3`), `h1-seminorm-div` (`h1s-div`; default), `h1-seminorm-stokes` (`h1s-stokes`), `l2-norm` (`l2`); the GPU build rejects `h3-norm` and `h1-seminorm-stokes` (exit code 2) |
 | `-beta <dbl>` | `--beta <dbl>` | |
 | `-beta-div <dbl>` | `--beta-div <dbl>` | |
 | `-distance <type>` | `--distance <type>` | `sl2`, `ncc` |
-| `-diffreg <type>` | `--regularization-differentiation <type>` | `spectral`, `finite`, `mixed` |
 | `-train <type>` | `--beta-search <type>` | `binary`, `binary-beta-div` (`binary2D`: also searches `--beta-div`), `reduce` |
 | `-jbound <dbl>` | `--jacobian-bound <dbl>` | lower bound on det(grad(y)) for `--beta-search` |
 | `-betacont <dbl>` | `--beta-target <dbl>` | continuation in beta down to this value |
@@ -87,18 +86,18 @@ The values of `--save` and `--log` can be combined: `--save velocity,deformed-te
 | `-betainit <dbl>` | `--beta-init <dbl>` | |
 | `-beta-div-init`, `-beta-div-min <dbl>` | `--beta-div-init`, `--beta-div-min <dbl>` | |
 | `-scalecont` | `--scale-continuation` | |
-| `-gridcont` | `--grid-continuation` | |
+| `-gridcont` | `--grid-continuation` | not available in the GPU build (exit code 2) |
 
 ### Optimization
 | old | new | values |
 |---|---|---|
-| `-optmeth <type>` | `--hessian <type>` | `gauss-newton` (`gn`; default), `full` (`fn`, `full-newton`), `identity` (steepest descent; no preconditioner; was `-precond none`) |
+| `-optmeth <type>` | `--hessian <type>` | `gauss-newton` (`gn`; default), `full` (`fn`, `full-newton`; not available in the GPU build, exit code 2), `identity` (steepest descent; no preconditioner; was `-precond none`) |
 | `-opttol <dbl>` | `--newton-rtol <dbl>` | |
 | `-gabs <dbl>` | `--newton-atol <dbl>` | |
-| `-maxit <int>[x<int>...]` | `--newton-max-iter <int>[x<int>...]` | one value per level with `--grid-continuation` |
+| `-maxit <int>[x<int>...]` | `--newton-max-iter <int>[x<int>...]` | one value per level with `--grid-continuation` (not in the GPU build) |
 | `-stopcond <int>` | `--stopping-criterion <type>` | `gradient` (`0`; default), `gradient-update-objective` (`1`) |
-| `-globalization <type>` | `--globalization <type>` | `none`, `armijo`, `owarmijo`, `morethuente`, `gpcg`, `ipm` |
-| `-grad <type>` | `--gradient-type <type>` | `l2` (`default`), `sobolev` |
+| `-globalization <type>` | `--globalization <type>` | `none`, `armijo`, `morethuente`, `gpcg`; `ipm` is rejected (exit code 2; PETSc has no such line search); `owarmijo` was removed (12/2026) |
+| `-grad <type>` | `--gradient-type <type>` | `l2` (`default`); `sobolev` is rejected until it is fixed (exit code 2) |
 | `-preset <type>` | `--preset <type>` | `fast-aggressive`, `fast-smooth`, `accurate-aggressive`, `accurate-smooth` |
 | `-fastsolve` | `--preset fast` | fixed numbers of iterations and loose tolerances (inaccurate) |
 | `-presolvetol <dbl>` | `--presolve-rtol <dbl>` | |
@@ -115,43 +114,45 @@ The values of `--save` and `--log` can be combined: `--save velocity,deformed-te
 | `-krylovmaxit <int>` | `--krylov-max-iter <int>` | |
 | `-krylovtol <dbl>` | `--krylov-rtol <dbl>` | |
 | `-krylovfseq <type>` | `--krylov-forcing <type>` | `none`, `quadratic`, `superlinear` (`suplinear`) |
-| `-precond <type>` | `--preconditioner <type>` | `none` (`nopc`), `invreg`, `h0invreg`, `two-level` (`2level`), `h0`, `h0mg`, `symmg`, `syminv`, `symh0mg`; `-precond none` keeps its old meaning (`--hessian identity`) |
-| `-pcsolver <type>` | `--pc-solver <type>` | `pcg`, `fpcg`, `gmres`, `fgmres`, `chebyshev` (`cheb`) |
-| `-pcsolvermaxit <int>` | `--pc-max-iter <int>` | |
-| `-pctolscale <dbl>` | `--pc-rtol-factor <dbl>` | tolerance of the inner solve = factor × Krylov tolerance (`pcg`, `gmres`) |
-| `-pctolint <dbl>` | `--pc-two-level-rtol-factor <dbl>` | the same for the two-level preconditioner |
-| `-pctolintpost <dbl>` | `--pc-two-level-rtol-post <dbl>` | relative tolerance after the two-level correction |
-| `-pcbeta <dbl>` | `--pc-beta-min <dbl>` | the preconditioner uses max(beta, this value) |
-| `-pch0init <type>` | `--pc-h0-init <type>` | `m0`, `m1` |
-| `-reesteigvals <type>` | `--pc-reestimate-eigenvalues <type>` | `krylov`, `newton` |
-| `-monitorpcsolver` | `--monitor-pc-solver` | |
+| `-precond <type>` | `--preconditioner <type>` | `none` (`nopc`), `invreg`, `h0invreg`, `two-level` (`2level`; experimental, not in the GPU build), `h0`, `h0mg`, `symmg`, `syminv`, `symh0mg`; `-precond none` keeps its old meaning (`--hessian identity`) |
+| `-pcsolver <type>` | `--pc-solver <type>` | solver of `two-level`: `pcg`, `fpcg`, `gmres`, `fgmres`, `chebyshev` (`cheb`) |
+| `-pcsolvermaxit <int>` | `--pc-max-iter <int>` | iteration limit of the preconditioner solve (`h0`, `h0mg`, `symmg`, `two-level`) |
+| `-pctolscale <dbl>` | `--pc-rtol-factor <dbl>` | tolerance of the `two-level` solve = factor × Krylov tolerance (with `--krylov-method pcg` or `gmres`) |
+| `-pctolint <dbl>` | `--pc-two-level-rtol-factor <dbl>` | tolerance of the H0 solve = factor × Krylov tolerance (`h0`, `h0mg`, `symmg`; despite the name, not `two-level`) |
+| `-pctolintpost <dbl>` | `--pc-two-level-rtol-post <dbl>` | relative tolerance of the fine-grid solve after the coarse-grid correction (`h0mg`) |
+| `-pcbeta <dbl>` | `--pc-beta-min <dbl>` | `h0` and `h0mg` use max(beta, this value) |
+| `-pch0init <type>` | `--pc-h0-init <type>` | `m0`, `m1` (`h0`, `h0mg`) |
+| `-reesteigvals <type>` | `--pc-reestimate-eigenvalues <type>` | `krylov`, `newton` (`two-level` with `chebyshev`) |
+| `-monitorpcsolver` | `--monitor-pc-solver` | (`two-level`) |
+
+Each of the `--pc-*` options is read only by the preconditioners in parentheses; with another preconditioner, `claire` prints the warning "has no effect", and `--print-config` writes these options only if they were given. The same warning for `--sigma`, `--no-smoothing` and `--no-rescaling` with `--synthetic`, for `--sigma` and `--no-smoothing` with `--scale-continuation`, and for `--fast-leray` without `--pde-differentiation finite` and `h1-seminorm-div`.
 
 ### Transport equations and jacobian
 | old | new | values |
 |---|---|---|
-| `-pdesolver <type>` | `--pde-solver <type>` | `semi-lagrangian` (`sl`), `rk2` |
+| `-pdesolver <type>` | `--pde-solver <type>` | `semi-lagrangian` (`sl`), `rk2` (not available in the GPU build: exit code 2) |
 | `-nt <int>` | `--time-steps <int>` | |
 | `-iporder <int>` | `--interp-order <int>` | `1`, `3` |
-| `-rkorder <int>` | `--rk-order <int>` | |
-| `-diffpde <type>` | `--pde-differentiation <type>` | `spectral`, `finite` |
+| `-rkorder <int>` | `--rk-order <int>` | `2`, `4` (`4` is not available in the GPU build: exit code 2) |
+| `-diffpde <type>` | `--pde-differentiation <type>` | differentiation of the first-order operators of the transport equations: `spectral` (default); `finite`: finite differences for the gradients of the images and for div(v); `finite-gradient`: finite differences for the gradients of the images, div(v) spectral. The regularization operators, their inverses and det(grad(y)) are always spectral |
 | `-adapttimestep` | `--adapt-time-steps` | |
 | `-cflnumber <dbl>` | `--cfl <dbl>` | |
 | `-monitorcflnumber` | `--monitor-cfl` | |
 | `-fastpde` | `--fast-pde` | |
-| `-fastleray` | `--fast-leray` | |
+| `-fastleray` | `--fast-leray` | Leray projection with finite differences: with `--pde-differentiation finite` and `h1-seminorm-div` (no effect otherwise) |
 | `-savestategrad` | `--precompute-state-gradient` | keeps the gradient of the state in memory |
 | `-savestategradx` | `--precompute-interpolated-state-gradient` | |
 | `-monitordefgrad` | `--monitor-jacobian` | |
 | `-invdefgrad` | `--jacobian-of-inverse` | `--save jacobian` writes det(grad(y)) of the inverse map (mean 1) |
-| `-detdefgradfromdeffield` | `--jacobian-from-displacement` | |
+| `-detdefgradfromdeffield` | `--jacobian-from-displacement` | not available in the GPU build (exit code 2) |
 
 ### Parallelism, synthetic problems, other
 | old | new | notes |
 |---|---|---|
 | `-nthreads <int>` | `--threads <int>` | |
-| `-np <int>x<int>` | `--mpi-grid <int>x<int>` | |
+| `-np <int>x<int>` | `--mpi-grid <int>x<int>` | no effect in the GPU build (a warning): the ranks split the grid along x1 |
 | `-nx <int>x<int>x<int>` | `--grid-size <int>x<int>x<int>` | |
-| `-synthetic <int>` | `--synthetic <int>` | |
+| `-synthetic <int>` | `--synthetic <int>` | `0` to `5` (larger values used to run problem 0) |
 | `-nozeroinit` | `--synthetic-exact-init` | start from the velocity of the synthetic problem instead of zero |
 | `-verbosity <int>` | `--verbosity <int>`, or `-v, --verbose` (repeat) | |
 | `-debug`, `-develop` | `--debug`, `--develop` | verbosity 3, 4 |
@@ -160,7 +161,7 @@ The values of `--save` and `--log` can be combined: `--save velocity,deformed-te
 | (new) | `--print-config`, `--version` | |
 
 ### Options without effect <a name="noeffect"></a>
-Accepted (with the warning "has no effect"), but without a new name: `-lowmem`, `-i <path>` (claire and claire-tools), `-ffttol <dbl>`, `-hessshift <dbl>`, `-gridscale <dbl>` (claire), `-pctolintpre <dbl>`, `-saveprob` and `-velocity` (claire-tools).
+Accepted (with the warning "has no effect"), but without a new name: `--regularization-differentiation <type>` (old `-diffreg <type>`; removed in 11/2026: the regularization operators and their inverses are always spectral; finite differences for the first-order operators: `--pde-differentiation finite`), `-lowmem`, `-i <path>` (claire and claire-tools), `-ffttol <dbl>`, `-hessshift <dbl>`, `-gridscale <dbl>` (claire), `-pctolintpre <dbl>`, `-saveprob` and `-velocity` (claire-tools).
 
 ## claire-tools (was clairetools)
 
@@ -225,6 +226,7 @@ Accepted (with the warning "has no effect"), but without a new name: `-lowmem`, 
 | `-forward`, `-gradient` | `forward`, `gradient` |
 | `-hessmatvec` | `hessian-matvec` |
 | `-terror` | `transport-error` |
+| (new) | `fft` |
 | `-repeats <int>` | `--repeats <int>` |
 | `-logwork` | `--log workload` |
 | other options | as in `claire` |

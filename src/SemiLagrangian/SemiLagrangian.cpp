@@ -545,7 +545,7 @@ PetscErrorCode SemiLagrangian::SetQueryPoints(ScalarType* y1, ScalarType* y2, Sc
 }
 
 /********************************************************************
- * @brief set coordinate vector and communicate to interpolation plan
+ * @brief copy the query points to y1, y2, y3 (scaled by 2 pi)
  *******************************************************************/
 PetscErrorCode SemiLagrangian::GetQueryPoints(ScalarType* y1, ScalarType* y2, ScalarType* y3) {
     PetscErrorCode ierr = 0;

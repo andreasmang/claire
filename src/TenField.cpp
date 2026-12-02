@@ -477,8 +477,7 @@ PetscErrorCode TenField::SetComponents(Vec w) {
 
 
 /********************************************************************
- * @brief sets the individual components of a vector field;
- * the input is a flat petsc array
+ * @brief copy the components of the tensor field to a flat petsc array
  *******************************************************************/
 PetscErrorCode TenField::GetComponents(Vec w) {
     PetscErrorCode ierr = 0;
@@ -569,7 +568,7 @@ PetscErrorCode TenField::Scale(ScalarType value) {
 
 
 /********************************************************************
- * @brief pointwise scale of vector field
+ * @brief set the tensor field to the identity
  *******************************************************************/
 PetscErrorCode TenField::SetIdentity() {
     PetscErrorCode ierr = 0;

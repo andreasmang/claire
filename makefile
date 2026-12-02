@@ -17,7 +17,9 @@ WITH_DEBUG = no
 
 WITH_DEVELOP = no
 
-WITH_CUDA_MPI = no
+#MPI is CUDA-aware (yes, no; GPU build only): the ranks exchange their data (FFT, interpolation)
+#in GPU memory; with no, through host memory (the same default as deps/makefile)
+WITH_CUDA_MPI = yes
 
 #BUILD_TARGET = POWER9
 #GPU_VERSION = 70
@@ -70,6 +72,13 @@ test-options: $(BUILD_DIR)/testoptions
 test-cli: all
 	@echo "running command line tests"
 	@./scripts/test-cli.sh "$(BUILD_DIR)" "$(TEST_LAUNCH)"
+
+# registrations, outputs and unit tests under compute-sanitizer, the memory checker of CUDA (needs
+# a GPU; slower, not part of 'make test'): fails if a GPU kernel reads or writes outside its
+# arrays; logs in $(BUILD_DIR)/test-memcheck
+test-memcheck: all
+	@echo "running memory checks (compute-sanitizer)"
+	@./scripts/test-memcheck.sh "$(BUILD_DIR)" "$(TEST_LAUNCH)"
 
 # smoke test of the Python bindings (BUILD_PYTHON=yes; one rank): registers two images with
 # pyclaire; also part of 'make test' if BUILD_PYTHON=yes. It runs in another folder and without
@@ -240,7 +249,7 @@ clean:
 
 rebuild: | clean  all
 
-.PHONY: config clean test test-options test-cli test-python
+.PHONY: config clean test test-options test-cli test-memcheck test-python
 
 .PRECIOUS: %.o %.cpp $(OBJ_DIR)/%.o
 

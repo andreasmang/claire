@@ -144,7 +144,7 @@ PetscErrorCode DistanceMeasure::SetReferenceImage(ScaField* mR) {
 
 
 /********************************************************************
- * @brief set reference image (i.e., the fixed image)
+ * @brief set template image
  *******************************************************************/
 PetscErrorCode DistanceMeasure::SetTemplateImage(ScaField* mT) {
     PetscErrorCode ierr = 0;
@@ -329,7 +329,7 @@ PetscErrorCode DistanceMeasure::SetAdjointVariable(ScaField* lambda) {
 
 
 /********************************************************************
- * @brief set adjoint variable
+ * @brief set incremental adjoint variable
  *******************************************************************/
 PetscErrorCode DistanceMeasure::SetIncAdjointVariable(ScaField* lambdatilde) {
     PetscErrorCode ierr = 0;

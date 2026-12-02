@@ -74,6 +74,7 @@ PetscErrorCode TransportProblem::Initialize() {
     }
     
     this->m_Differentiation = nullptr;
+    this->m_DifferentiationDiv = nullptr;
     this->m_DiffAllocated = false;
 
     PetscFunctionReturn(0);
@@ -295,7 +296,7 @@ PetscErrorCode TransportProblem::SetWorkScaField(ScaField* field, IntType idx) {
 }
 
 /********************************************************************
- * @brief set working scalar field
+ * @brief set work vector field idx (1 to 5)
  ********************************************************************/
 PetscErrorCode TransportProblem::SetWorkVecField(VecField* field, IntType idx) {
     PetscErrorCode ierr = 0;
@@ -345,6 +346,16 @@ PetscErrorCode TransportProblem::SetDifferentiation(Differentiation::Type type) 
     this->m_Opt->Exit(__func__);
 
     PetscFunctionReturn(ierr);
+}
+
+/********************************************************************
+ * @brief set the operator for the divergences (nullptr: the one of
+ * SetDifferentiation); not owned
+ *******************************************************************/
+PetscErrorCode TransportProblem::SetDivergenceDifferentiation(Differentiation *diff) {
+    PetscFunctionBegin;
+    this->m_DifferentiationDiv = diff;
+    PetscFunctionReturn(0);
 }
 
 /********************************************************************

@@ -77,6 +77,8 @@ void BenchmarkOpt::RegisterOptions(OptionTable& t) {
                {"hessmatvec"}, {"-hessmatvec"}});
     t.Command({"transport-error", "numerical error of the transport solver (forward with v and back with -v)",
                [this]() { this->m_BenchmarkID = 3; }, {"terror"}, {"-terror"}});
+    t.Command({"fft", "runtime of the forward and inverse FFT; on several ranks also of the exchange\n"
+               "between the ranks, and its bandwidth", [this]() { this->m_BenchmarkID = 4; }, {}, {}});
     t.Section("benchmark settings");
     t.Int("--repeats", &this->m_NumRepeats, "number of repetitions").AtLeast(1).Deprecated("-repeats").Common();
     t.ChoiceList("--log", "what to log to the output folder (--output)", {

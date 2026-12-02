@@ -28,7 +28,19 @@ public:
   virtual inline void getInStart(size_t *istart) { istart[0] = istartx[pidx]; istart[1] = 0; istart[2] = 0; };
   virtual inline void getOutSize(size_t *osize) { osize[0] = osizex; osize[1] = osizey[pidx]; osize[2] = osizez; };
   virtual inline void getOutStart(size_t *ostart) { ostart[0] = 0; ostart[1] = ostarty[pidx]; ostart[2] = 0; };
-  
+
+  // run times since resetTimers, in seconds (dir 0: execR2C, 1: execC2R): of the calls, and of
+  // the exchange between the ranks in them (the transpose of the slab decomposition, with its
+  // copies to and from the host; 0 on one rank); for claire-benchmark fft
+  virtual void resetTimers();
+  virtual inline double getTime(int dir) const { return time_total[dir]; };
+  virtual inline double getCommTime(int dir) const { return time_comm[dir]; };
+  virtual inline size_t getCalls(int dir) const { return calls[dir]; };
+  // bytes this rank sends to the other ranks in one call (dir 0: execR2C, 1: execC2R)
+  virtual size_t getSendBytes(int dir) const;
+  virtual inline bool isSlab() const { return !fft3d; };
+  virtual inline bool isCudaAware() const { return cuda_aware; };
+
   virtual inline void restrictTo(void *coarse, const void *fine, MPIcuFFT<T>* fft_coarse) {
     changeSize(coarse, fine, fft_coarse, Restrict);
   }
@@ -86,4 +98,8 @@ protected:
   bool fft3d;
   
   enum commMode_e {Peer, All2All} comm_mode;
+
+  double time_total[2];
+  double time_comm[2];
+  size_t calls[2];
 };

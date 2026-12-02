@@ -496,7 +496,7 @@ PetscErrorCode ScaField::CopyFrame(IntType src) {
 }
 
 /********************************************************************
- * @brief copy a single frame to all timesteps
+ * @brief copy vec (one time frame) to time frame dst
  *******************************************************************/
 PetscErrorCode ScaField::CopyFrameFrom(IntType dst, ScaField *vec) {
   PetscErrorCode ierr = 0;

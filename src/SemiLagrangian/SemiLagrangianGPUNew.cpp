@@ -100,7 +100,10 @@ PetscErrorCode SemiLagrangianGPUNew::Initialize() {
     if (this->m_Opt->rank_cnt > 1) {
       IntType nl = this->m_Opt->m_Domain.nl;
       
-      this->nghost = this->m_Opt->m_PDESolver.iporder;
+      // cubic: the B-spline interpolation, as on one rank (the stencil and the prefilter; previously
+      // 3 ghost planes and cubic Lagrange interpolation, so the results depended on the number of
+      // ranks)
+      this->nghost = gpuInterpGhostWidth(this->m_Opt->m_PDESolver.iporder);
       ierr = AllocateOnce(this->m_GhostPlan, this->m_Opt, this->nghost); CHKERRQ(ierr);
       this->g_alloc_max = this->m_GhostPlan->get_ghost_local_size_x(this->isize_g, this->istart_g);
       this->nlghost  = this->isize_g[0];
@@ -213,6 +216,11 @@ PetscErrorCode SemiLagrangianGPUNew::InitializeInterpolationTexture() {
       }
     } else {
       this->m_texture = gpuInitEmptyTexture(this->isize_g);
+      if (this->m_Opt->m_PDESolver.iporder == 3) {
+        // the prefilter of the B-spline, on the x-slab with its ghost planes
+        cudaMalloc((void**) &this->m_tmpInterpol1, sizeof(float)*this->nlghost);
+        cudaMalloc((void**) &this->m_tmpInterpol2, sizeof(float)*this->nlghost);
+      }
     }
     
     PetscFunctionReturn(ierr);
@@ -765,7 +773,10 @@ PetscErrorCode SemiLagrangianGPUNew::GetQueryPoints(ScalarType* y1, ScalarType* 
 
     ierr = Assert(this->m_Xstate != nullptr, "null pointer"); CHKERRQ(ierr);
     
-#if defined(REG_HAS_CUDA) && !defined(REG_HAS_MPICUDA) 
+    // scale the stored points back to coordinates, also with CUDA-aware MPI (REG_HAS_MPICUDA:
+    // previously returned unscaled, so that the trajectory test failed on one rank with
+    // WITH_CUDA_MPI=yes; the points are stored the same way with and without it)
+#if defined(REG_HAS_CUDA)
     ScalarType scale[3];
     if (this->m_Opt->rank_cnt == 1) {
       scale[0] = this->m_Opt->m_Domain.hx[0];
@@ -816,7 +827,8 @@ PetscErrorCode SemiLagrangianGPUNew::GetQueryPoints(ScalarType* y) {
 
     ierr = Assert(this->m_Xstate != nullptr, "null pointer"); CHKERRQ(ierr);
 
-#if defined(REG_HAS_CUDA) && !defined(REG_HAS_MPICUDA)
+    // as above, also with CUDA-aware MPI
+#if defined(REG_HAS_CUDA)
     ScalarType scale[3];
     if (this->m_Opt->rank_cnt == 1) {
       scale[0] = this->m_Opt->m_Domain.hx[0];

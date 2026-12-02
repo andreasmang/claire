@@ -116,7 +116,7 @@ __global__ void mgpu_gradient_z(ScalarType* dfz, const ScalarType* f, int3 nl, i
   __syncthreads();
     
   // fill in periodic images in shared memory array 
-  if (threadIdx.x < HALO) {
+  if (threadIdx.x < HALO && j < nl.y) {  // rows j >= nl.y would read past the array
     if (halo.z == 0) {
       lid = k%nl.z-HALO;
       if (lid<0) lid+=nl.z;
@@ -186,7 +186,7 @@ __global__ void mgpu_gradient_y(ScalarType* dfy, const ScalarType* f, int3 nl, i
   sj = threadIdx.y + HALO;
   int y = syy*blockIdx.y + threadIdx.y;
   // fill in periodic images in shared memory array 
-  if (threadIdx.y < HALO) {
+  if (threadIdx.y < HALO && k < nl.z) {  // columns k >= nl.z would read past the array
     if (halo.y == 0) {
       lid = y%nl.y-HALO;
       if (lid<0) lid+=nl.y;
@@ -263,7 +263,7 @@ __global__ void mgpu_gradient_x(ScalarType* dfx, const ScalarType* f, int3 nl, i
   si = threadIdx.y + HALO;
   int x = syy*blockIdx.y + threadIdx.y;
   // fill in periodic images in shared memory array 
-  if (threadIdx.y < HALO) {
+  if (threadIdx.y < HALO && k < nl.z) {  // columns k >= nl.z would read past the array
     if (halo.x == 0) {
       lid = x%nl.x-HALO;
       if (lid<0) lid+=nl.x;
@@ -293,221 +293,6 @@ __global__ void mgpu_gradient_x(ScalarType* dfx, const ScalarType* f, int3 nl, i
           result +=  cz[l] * ( s_f[si+1+l][sk] - s_f[si-1-l][sk]);
       }
       dfx[id] += result*ih;
-    }
-  }
-}
-
-/**********************************************************************************
- * @brief compute laplacian using 8th order finite differencing
- * @param[out]   ddf  = laplacian of scalar field f 
- * @param[in]    f    = scalar field f with ghost padding
- * @param[in]    beta = some constant which needs to be defined TODO
-**********************************************************************************/
-__global__ void mgpu_d_zz(ScalarType* ddf, const ScalarType* f, const ScalarType beta, int3 nl, int3 ng, int3 halo, const float ih2) {
-  __shared__ float s_f[sx][sy+2*HALO]; // HALO-wide halo for central diferencing scheme
-    
-  // note i and k have been exchanged to ac3ount for k being the fastest changing index
-  int i = blockIdx.z;
-  int j = blockIdx.y*blockDim.y + threadIdx.y;
-  int k  = blockIdx.x*blockDim.x + threadIdx.x;
-  int sk = threadIdx.x + HALO;       // local k for shared memory ac3ess + halo offset
-  int sj = threadIdx.y; // local j for shared memory ac3ess
-  int zblock_width;
-  int id,lid,rid;
-  
-  if (blockIdx.x < gridDim.x - 1) {
-    zblock_width = blockDim.x;
-  }
-  else {
-    zblock_width = nl.z - blockIdx.x*blockDim.x;
-  }
-  
-  bool internal = (j < nl.y) && (threadIdx.x < zblock_width);
-  
-  if (internal) {
-    id = getLinearIdx(i+halo.x,j+halo.y,k+halo.z, ng);
-    s_f[sj][sk] = f[id];
-  }
-  
-  const float cxx[HALO+1] = {-205.f/72.f, 8.f / 5.f , -1.f / 5.f , 8.f / 315.f, -1.f / 560.f};
-  
-  __syncthreads();
-    
-  // fill in periodic images in shared memory array 
-  if (threadIdx.x < HALO) {
-    if (halo.z == 0) {
-      lid = k%nl.z-HALO;
-      if (lid<0) lid+=nl.z;
-      id = getLinearIdx(i+halo.x, j+halo.y, lid, ng);
-      s_f[sj][sk-HALO] = f[id];
-      rid = (k+zblock_width)%nl.z;
-      id = getLinearIdx(i+halo.x, j+halo.y, rid, ng);
-      s_f[sj][zblock_width+sk] = f[id];
-    } else {
-      id = getLinearIdx(i+halo.x, j+halo.y, k, ng);
-      s_f[sj][sk-HALO] = f[id];
-      id = getLinearIdx(i+halo.x, j+halo.y, k+zblock_width+halo.z, ng);
-      s_f[sj][zblock_width+sk] = f[id];
-    }
-  }
-  
-  __syncthreads();
-  
-  ScalarType lval = cxx[0]*s_f[sj][sk];
-  if (internal) {
-    id = getLinearIdx(i,j,k, nl);
-    for(int l=0; l<HALO; l++) {
-      lval += cxx[l] * (s_f[sj][sk+l] + s_f[sj][sk-l]);
-    }
-    ddf[id] = lval*ih2;
-  }
-}
-
-/**********************************************************************************
- * @brief compute laplacian using 8th order finite differencing
- * @param[inout] ddf  = partial laplacian of f
- * @param[in]    f    = scalar field f with ghost padding
- * @param[in]    beta = some constant which needs to be defined TODO
-**********************************************************************************/
-__global__ void mgpu_d_yy(ScalarType* ddf, const ScalarType* f, const ScalarType beta, int3 nl, int3 ng, int3 halo, const float ih2) {
-  __shared__ float s_f[syy+2*HALO][sxx]; // HALO-wide halo for central diferencing scheme
-    
-  // note i and k have been exchanged to ac3ount for k being the fastest changing index
-  int i  = blockIdx.z;
-  int k  = blockIdx.x*blockDim.x + threadIdx.x;
-  int sk = threadIdx.x;       // local k for shared memory ac3ess, fixed
-  int yblock_width, id, lid, rid, sj;
-  bool internal;
-  
-  if ( blockIdx.y < gridDim.y - 1) {
-    yblock_width = syy;
-  }
-  else {
-    yblock_width = nl.y - syy*blockIdx.y;
-  }
-    
-  for(int j = threadIdx.y; j < yblock_width; j += blockDim.y) {
-    internal = ((blockIdx.y*syy+j) < nl.y) && (k < nl.z);
-    if (internal) {
-      id = getLinearIdx(i+halo.x, blockIdx.y*syy + j + halo.y, k+halo.z, ng);
-      sj = j + HALO;
-      s_f[sj][sk] = f[id];
-    }
-  }
-  
-   const float cxx[HALO+1] = {-205.f/72.f, 8.f / 5.f , -1.f / 5.f , 8.f / 315.f, -1.f / 560.f};
-  
-  __syncthreads();
-
-  
-  sj = threadIdx.y + HALO;
-  int y = syy*blockIdx.y + threadIdx.y;
-  // fill in periodic images in shared memory array 
-  if (threadIdx.y < HALO) {
-    if (halo.y == 0) {
-      lid = y%nl.y-HALO;
-      if (lid<0) lid+=nl.y;
-      id = getLinearIdx(i+halo.x, lid, k+halo.z, ng);
-      s_f[sj-HALO][sk] = f[id];
-      rid = (y+yblock_width)%nl.y;
-      id = getLinearIdx(i+halo.x, rid, k+halo.z, ng);
-      s_f[sj+yblock_width][sk] = f[id];
-    } else {
-      id = getLinearIdx(i+halo.x, y, k+halo.z, ng);
-      s_f[sj-HALO][sk] = f[id];
-      id = getLinearIdx(i+halo.x, y+yblock_width+halo.y, k+halo.z, ng);
-      s_f[sj+yblock_width][sk] = f[id];
-    }
-  }
-
-  __syncthreads();
-  
-  for(int j = threadIdx.y; j < yblock_width; j += blockDim.y) {
-    internal = ((blockIdx.y*syy+j) < nl.y) && (k < nl.z);
-    if (internal) {
-      ScalarType lval = cxx[0]*s_f[sj][sk];
-      int id = getLinearIdx(i, blockIdx.y*syy + j ,k, nl);
-      int sj = j + HALO;
-      for( int l=0; l<HALO; l++) {
-        lval += cxx[l] * ( s_f[sj+l][sk] + s_f[sj-l][sk]);
-      }
-      ddf[id] += lval*ih2;
-    }
-  }
-}
-
-/**********************************************************************************
- * @brief compute laplacian using 8th order finite differencing
- * @param[inout] ddf  = parital laplacian of scalar field f
- * @param[in]    f    = scalar field f with ghost padding
- * @param[in]    beta = some constant which needs to be defined TODO
-**********************************************************************************/
-__global__ void mgpu_d_xx(ScalarType* ddf, const ScalarType* f, const ScalarType beta, int3 nl, int3 ng, int3 halo, const float ih2) {
-  __shared__ float s_f[syy+2*HALO][sxx]; // HALO-wide halo for central diferencing scheme
-    
-  // note i and k have been exchanged to ac3ount for k being the fastest changing index
-  int j  = blockIdx.z;
-  int k  = blockIdx.x*blockDim.x + threadIdx.x;
-  int sk = threadIdx.x;       // local k for shared memory ac3ess, fixed
-    
-  int id, lid, rid, si;
-  int xblock_width;
-  bool internal;
-    
-  if ( blockIdx.y < gridDim.y - 1) {
-    xblock_width = syy;
-  }
-  else {
-    xblock_width = nl.x - syy*blockIdx.y;
-  }
-  
-  for(int i = threadIdx.y; i < xblock_width; i += blockDim.y) {
-    internal = ((blockIdx.y*syy + i) < nl.x) && (k < nl.z);
-    if (internal) {
-      id = getLinearIdx(blockIdx.y*syy + i + halo.x, j + halo.y, k + halo.z, ng);
-      si = i + HALO;
-      s_f[si][sk] = f[id];
-    }
-  }
-  
-   const float cxx[HALO+1] = {-205.f/72.f, 8.f / 5.f , -1.f / 5.f , 8.f / 315.f, -1.f / 560.f};
-
-  __syncthreads();
-
-  
-  si = threadIdx.y + HALO;
-  int x = syy*blockIdx.y + threadIdx.y;
-  // fill in periodic images in shared memory array 
-  if (threadIdx.y < HALO) {
-    if (halo.x == 0) {
-      lid = x%nl.x-HALO;
-      if (lid<0) lid+=nl.x;
-      id = getLinearIdx(lid, j+halo.y, k+halo.z, ng);
-      s_f[si-HALO][sk] = f[id];
-      rid = (x+xblock_width)%nl.x;
-      id = getLinearIdx(rid, j+halo.y, k+halo.z, ng);
-      s_f[si+xblock_width][sk] = f[id];
-    } else {
-      id = getLinearIdx(x, j+halo.y, k+halo.z, ng);
-      s_f[si-HALO][sk] = f[id];
-      id = getLinearIdx(x+xblock_width+halo.x, j+halo.y, k+halo.z, ng);
-      s_f[si+xblock_width][sk] = f[id];
-    }
-  }
-
-  __syncthreads();
-
-  for(int i = threadIdx.y; i < xblock_width; i += blockDim.y) {
-    internal = ((blockIdx.y*syy + i) < nl.x) && (k < nl.z);
-    if (internal) {
-      id = getLinearIdx(blockIdx.y*syy + i , j, k, nl);
-      si = i + HALO;
-      ScalarType lval = cxx[0]*s_f[si][sk];
-      for( int l=0; l<HALO; l++) {
-          lval += cxx[l] * ( s_f[si+l][sk] + s_f[si-l][sk]);
-      }
-      ddf[id] += lval*ih2;
-      ddf[id] *= beta;
     }
   }
 }
@@ -554,7 +339,7 @@ __global__ void gradient_z(ScalarType* dfz, const ScalarType* f, const int3 nl, 
     
   int lid,rid;
   // fill in periodic images in shared memory array 
-  if (threadIdx.x < HALO) {
+  if (threadIdx.x < HALO && j < nl.y) {  // rows j >= nl.y would read past the array
     lid = k%nl.z-HALO;
     if (lid<0) lid+=nl.z;
     s_f[sj][sk-HALO] = DATA_FILTER(f[i*nl.y*nl.z + j*nl.z + lid]);
@@ -634,7 +419,7 @@ __global__ void gradient_y(ScalarType* dfy, const ScalarType* f, const int3 nl, 
   sj = threadIdx.y + HALO;
   int y = syy*blockIdx.y + threadIdx.y;
   // fill in periodic images in shared memory array 
-  if (threadIdx.y < HALO) {
+  if (threadIdx.y < HALO && k < nl.z) {  // columns k >= nl.z would read past the array
     lid = y%nl.y-HALO;
     if (lid<0) lid+=nl.y;
     s_f[sj-HALO][sk] = DATA_FILTER(f[i*nl.y*nl.z + lid*nl.z + k]);
@@ -723,7 +508,7 @@ __global__ void gradient_x(ScalarType* dfx, const ScalarType* f, const int3 nl, 
   si = threadIdx.y + HALO;
   int x = syy*blockIdx.y + threadIdx.y;
   // fill in periodic images in shared memory array 
-  if (threadIdx.y < HALO) {
+  if (threadIdx.y < HALO && k < nl.z) {  // columns k >= nl.z would read past the array
     lid = x%nl.x-HALO;
     if (lid<0) lid+=nl.x;
     s_f[si-HALO][sk] = DATA_FILTER(f[lid*nl.y*nl.z + j*nl.z + k]);
@@ -765,151 +550,6 @@ __global__ void gradient_x(ScalarType* dfx, const ScalarType* f, const int3 nl, 
     }
   }
 #endif
-}
-
-/**********************************************************************************
- * @brief compute laplacian using 8th order finite differencing (single GPU code)
- * @param[inout] dfz  = parital laplacian of scalar field f
- * @param[in]    f    = scalar field f
- * @param[in]    beta = some constant which needs to be defined TODO
-**********************************************************************************/
-__global__ void d_zz(ScalarType* ddf, const ScalarType* f, const ScalarType beta, int3 nl, const float ih2) {
-  __shared__ float s_f[sx][sy+2*HALO]; // HALO-wide halo for central diferencing scheme
-    
-  // note i and k have been exchanged to ac3ount for k being the fastest changing index
-  int i   = blockIdx.z;
-  int j   = blockIdx.y*blockDim.y + threadIdx.y;
-  int k  = blockIdx.x*blockDim.x + threadIdx.x;
-  int sk = threadIdx.x + HALO;       // local k for shared memory ac3ess + halo offset
-  int sj = threadIdx.y; // local j for shared memory ac3ess
-
-  int globalIdx = getLinearIdx(i,j,k, nl);
-
-  s_f[sj][sk] = f[globalIdx];
-  
-   const float cxx[HALO+1] = {-205.f/72.f, 8.f / 5.f , -1.f / 5.f , 8.f / 315.f, -1.f / 560.f};
-
-  __syncthreads();
-    
-  int lid,rid;
-  // fill in periodic images in shared memory array 
-  if (threadIdx.x < HALO) {
-    lid = k%nl.z-HALO;
-    if (lid<0) lid+=nl.z;
-    s_f[sj][sk-HALO] = f[i*nl.y*nl.z + j*nl.z + lid];
-    rid = (k+sy)%nl.z;
-    s_f[sj][sy+sk] = f[i*nl.y*nl.z + j*nl.z + rid];
-  }
-
-  __syncthreads();
-
-    ScalarType lval = cxx[0]*s_f[sj][sk];
-    for(int l=1; l<=HALO; l++) {
-      lval += cxx[l] * (s_f[sj][sk+l] + s_f[sj][sk-l]);
-    }
-    ddf[globalIdx] = lval*ih2;
-}
-
-/**********************************************************************************
- * @brief compute laplacian using 8th order finite differencing (single GPU code)
- * @param[inout] dfy  = parital laplacian of scheme field f 
- * @param[in]    f    = scalar field f
- * @param[in]    beta = some constant which needs to be defined TODO
-**********************************************************************************/
-__global__ void d_yy(ScalarType* ddf, const ScalarType* f, const ScalarType beta, int3 nl, const float ih2) {
-  __shared__ float s_f[syy+2*HALO][sxx]; // HALO-wide halo for central diferencing scheme
-    
-  // note i and k have been exchanged to ac3ount for k being the fastest changing index
-  int i  = blockIdx.z;
-  int k  = blockIdx.x*blockDim.x + threadIdx.x;
-  int sk = threadIdx.x;       // local k for shared memory ac3ess, fixed
-    
-    
-  for(int j = threadIdx.y; j < syy; j += blockDim.y) {
-    int globalIdx = getLinearIdx(i, blockIdx.y*syy + j ,k,nl);
-    int sj = j + HALO;
-    s_f[sj][sk] = f[globalIdx];
-  }
-  
-   const float cxx[HALO+1] = {-205.f/72.f, 8.f / 5.f , -1.f / 5.f , 8.f / 315.f, -1.f / 560.f};
-
-  __syncthreads();
-
-  
-  int lid,rid, sj = threadIdx.y + HALO;
-  int y = syy*blockIdx.y + threadIdx.y;
-  // fill in periodic images in shared memory array 
-  if (threadIdx.y < HALO) {
-    lid = y%nl.y-HALO;
-    if (lid<0) lid+=nl.y;
-    s_f[sj-HALO][sk] = f[i*nl.y*nl.z + lid*nl.z + k];
-    rid = (y+syy)%nl.y;
-    s_f[sj+syy][sk] = f[i*nl.y*nl.z + rid*nl.z + k];
-  }
-
-  __syncthreads();
-  
-  for(int j = threadIdx.y; j < syy; j += blockDim.y) {
-    int globalIdx = getLinearIdx(i, blockIdx.y*syy + j ,k, nl);
-    int sj = j + HALO;
-    ScalarType lval =cxx[0]*s_f[sj][sk];
-    for( int l=1; l<=HALO; l++) {
-        lval += cxx[l] * ( s_f[sj+l][sk] + s_f[sj-l][sk]);
-    }
-    ddf[globalIdx] += lval*ih2;
-  }
-
-}
-
-/**********************************************************************************
- * @brief compute laplacian using 8th order finite differencing (single GPU code)
- * @param[inout] ddf  = partial laplacian of scalar field f
- * @param[in]    f    = scalar field f
- * @param[in]    beta = some constant which needs to be defined TODO
-**********************************************************************************/
-__global__ void d_xx(ScalarType* ddf, const ScalarType* f, const ScalarType beta, int3 nl, const float ih2) {
-  __shared__ float s_f[syy+2*HALO][sxx]; // HALO-wide halo for central diferencing scheme
-    
-  // note i and k have been exchanged to ac3ount for k being the fastest changing index
-  int j  = blockIdx.z;
-  int k  = blockIdx.x*blockDim.x + threadIdx.x;
-  int sk = threadIdx.x;       // local k for shared memory ac3ess, fixed
-    
-    
-  for(int i = threadIdx.y; i < syy; i += blockDim.y) {
-    int globalIdx = getLinearIdx(blockIdx.y*syy + i, j ,k, nl);
-    int si = i + HALO;
-    s_f[si][sk] = f[globalIdx];
-  }
-  
-   const float cxx[HALO+1] = {-205.f/72.f, 8.f / 5.f , -1.f / 5.f , 8.f / 315.f, -1.f / 560.f};
-
-  __syncthreads();
-
-  
-  int lid,rid, si = threadIdx.y + HALO;
-  int x = syy*blockIdx.y + threadIdx.y;
-  // fill in periodic images in shared memory array 
-  if (threadIdx.y < HALO) {
-    lid = x%nl.x-HALO;
-    if (lid<0) lid+=nl.x;
-    s_f[si-HALO][sk] = f[lid*nl.y*nl.z + j*nl.z + k];
-    rid = (x+syy)%nl.x;
-    s_f[si+syy][sk] = f[rid*nl.y*nl.z + j*nl.z + k];
-  }
-
-  __syncthreads();
-  
-  for(int i = threadIdx.y; i < syy; i += blockDim.y) {
-    int globalIdx = getLinearIdx(blockIdx.y*syy + i , j, k, nl);
-    int si = i + HALO;
-    ScalarType lval = cxx[0]*s_f[si][sk];
-    for( int l=1; l<=HALO; l++) {
-        lval += cxx[l] * ( s_f[si+l][sk] + s_f[si-l][sk]);
-    }
-    ddf[globalIdx] += lval*ih2;
-    ddf[globalIdx] *= beta;
-  }
 }
 
 __global__ void TextureDivXComputeKernel(cudaTextureObject_t tex, ScalarType* div, int3 nl, const float3 inx, const float ih) {
@@ -1374,46 +1014,6 @@ PetscErrorCode computeGradient(ScalarType* gx, ScalarType* gy, ScalarType* gz, c
 
 }
 
-
-PetscErrorCode computeLaplacian(ScalarType* ddm, const ScalarType* m, cudaTextureObject_t mtex, IntType* nx, IntType* nghost, IntType* nhalo, ScalarType* hx, ScalarType beta, bool mgpu) {
-    PetscErrorCode ierr = 0;
-    PetscFunctionBegin;
-    
-    const int3 nl = make_int3(nx[0], nx[1], nx[2]);
-    const int3 ng = make_int3(nghost[0], nghost[1], nghost[2]);
-    const int3 halo = make_int3(nhalo[0], nhalo[1], nhalo[2]);
-    
-    // Z-component
-    dim3 threadsPerBlock_z, numBlocks_z;
-    getThreadBlockDimensionsZ(threadsPerBlock_z, numBlocks_z, nx);
-    if (mgpu)
-      mgpu_d_zz<<<numBlocks_z, threadsPerBlock_z>>>(ddm, m, beta,nl,ng,halo, 1./(hx[2]*hx[2]));
-    else
-      d_zz<<<numBlocks_z, threadsPerBlock_z>>>(ddm, m, beta,nl,1./(hx[2]*hx[2]));
-    cudaCheckKernelError();
-    
-    // Y-component
-    dim3 threadsPerBlock_y, numBlocks_y;
-    getThreadBlockDimensionsY(threadsPerBlock_y, numBlocks_y, nx);
-    if (mgpu)
-      mgpu_d_yy<<<numBlocks_y, threadsPerBlock_y>>>(ddm, m, beta,nl,ng,halo, 1./(hx[1]*hx[1]));
-    else
-      d_yy<<<numBlocks_y, threadsPerBlock_y>>>(ddm, m, beta,nl,1./(hx[1]*hx[1]));
-    cudaCheckKernelError();
-    
-    // X-component
-    dim3 threadsPerBlock_x, numBlocks_x;
-    getThreadBlockDimensionsX(threadsPerBlock_x, numBlocks_x, nx);
-    if (mgpu)
-      mgpu_d_xx<<<numBlocks_x, threadsPerBlock_x>>>(ddm, m, beta,nl,ng,halo, 1./(hx[0]*hx[0]));
-    else
-      d_xx<<<numBlocks_x, threadsPerBlock_x>>>(ddm, m, beta,nl,1./(hx[0]*hx[0]));
-    cudaCheckKernelError();
-    cudaDeviceSynchronize();
-    
-    PetscFunctionReturn(ierr);
-
-}
 
 }
 

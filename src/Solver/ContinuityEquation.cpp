@@ -121,7 +121,7 @@ PetscErrorCode ContinuityEquation::SolveForwardProblem() {
     ierr = this->m_WorkScaField[2]->GetArrayWrite(kernel.pMx); CHKERRQ(ierr);
 
     // compute divergence of velocity field
-    ierr = this->m_Differentiation->Divergence(kernel.pDivV, this->m_VelocityField); CHKERRQ(ierr);
+    ierr = this->DivergenceOperator()->Divergence(kernel.pDivV, this->m_VelocityField); CHKERRQ(ierr);
 
     // evaluate div(v) along characteristic X
     ierr = this->m_SemiLagrangianMethod->Interpolate(kernel.pDivVx, kernel.pDivV, "state"); CHKERRQ(ierr);
@@ -171,7 +171,7 @@ PetscErrorCode ContinuityEquation::SolveAdjointProblem() {
 
 
 /********************************************************************
- * @brief solve the adjoint problem
+ * @brief solve the incremental forward problem
  *******************************************************************/
 PetscErrorCode ContinuityEquation::SolveIncForwardProblem() {
     PetscErrorCode ierr = 0;
@@ -184,7 +184,7 @@ PetscErrorCode ContinuityEquation::SolveIncForwardProblem() {
 
 
 /********************************************************************
- * @brief solve the adjoint problem
+ * @brief solve the incremental adjoint problem
  *******************************************************************/
 PetscErrorCode ContinuityEquation::SolveIncAdjointProblem() {
     PetscErrorCode ierr = 0;

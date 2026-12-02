@@ -21,11 +21,13 @@
 #include "BenchmarkOpt.hpp"
 #include "VecField.hpp"
 #include "CLAIRE.hpp"
+#include "Spectral.hpp"
 #include <sys/stat.h>
 
 PetscErrorCode RunForwardSolverBenchmark(reg::BenchmarkOpt*);
 PetscErrorCode RunGradientBenchmark(reg::BenchmarkOpt*);
 PetscErrorCode RunHessianMatvecBenchmark(reg::BenchmarkOpt*);
+PetscErrorCode RunFFTBenchmark(reg::BenchmarkOpt*);
 
 PetscErrorCode ComputeErrorForwardSolver(reg::BenchmarkOpt*);
 
@@ -49,6 +51,17 @@ int main(int argc, char **argv) {
     ierr = PetscInitialize(0, reinterpret_cast<char***>(NULL),
                               reinterpret_cast<char*>(NULL),
                               reinterpret_cast<char*>(NULL)); CHKERRQ(ierr);
+
+    // one GPU per rank, before the FFT plans and the GPU memory are set up (as in claire;
+    // previously all ranks set up the FFT on the first GPU, and the FFT failed on several ranks)
+#ifdef REG_HAS_CUDA
+#if (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 14) && (PETSC_VERSION_MINOR < 17)
+    PetscCUDAInitialize(PETSC_COMM_WORLD, PETSC_DECIDE);
+#elif (PETSC_VERSION_MAJOR >= 3) && (PETSC_VERSION_MINOR >= 17)
+    PetscDeviceInitialize(PETSC_DEVICE_CUDA);
+#endif
+#endif
+
     PetscFunctionBegin;
 
     // allocate class for controlling everything
@@ -84,6 +97,9 @@ int main(int argc, char **argv) {
             break;
         case 3:
             ierr = ComputeErrorForwardSolver(opt); CHKERRQ(ierr);
+            break;
+        case 4:
+            ierr = RunFFTBenchmark(opt); CHKERRQ(ierr);
             break;
         default:
             ierr = reg::ThrowError("benchmark not defined"); CHKERRQ(ierr);
@@ -302,6 +318,132 @@ PetscErrorCode RunHessianMatvecBenchmark(reg::BenchmarkOpt *opt) {
     if (vtilde != NULL) {delete vtilde; vtilde = NULL;}
     if (registration != NULL) {delete registration; registration = NULL;}
     if (m != NULL) {ierr = VecDestroy(&m); CHKERRQ(ierr); m = NULL;}
+
+    PetscFunctionReturn(ierr);
+}
+
+
+
+
+/********************************************************************
+ * @brief run time of the forward (r2c) and inverse (c2r) FFT of a
+ * scalar field (--repeats pairs, after one untimed pair). On several
+ * ranks (GPU build: slab decomposition; a 2D FFT, the exchange between
+ * the ranks, a 1D FFT) also the time of the exchange (the transpose,
+ * with its copies to and from the host if MPI is not CUDA-aware), the
+ * bytes each rank sends and the bandwidth; the times are the maximum
+ * over the ranks. Checks the round trip: the inverse of the forward
+ * FFT, divided by the number of grid points, against the input
+ *******************************************************************/
+PetscErrorCode RunFFTBenchmark(reg::BenchmarkOpt *opt) {
+    PetscErrorCode ierr = 0;
+    Vec m = NULL, mrt = NULL;
+    ComplexType *xhat = NULL;
+    const ScalarType *p_m = NULL;
+    ScalarType *p_mrt = NULL;
+    ScalarType err = 0, norm = 0;
+    double runtime;
+    int nproc;
+    std::stringstream ss;
+    PetscFunctionBegin;
+
+    reg::Spectral* fft = opt->m_FFT.fft;
+    ierr = reg::Assert(fft != NULL, "null pointer"); CHKERRQ(ierr);
+    MPI_Comm_size(PETSC_COMM_WORLD, &nproc);
+
+    ierr = ComputeSyntheticData(m, opt); CHKERRQ(ierr);
+    ierr = VecDuplicate(m, &mrt); CHKERRQ(ierr);
+    ierr = reg::AllocateMemoryOnce(xhat, opt->m_FFT.nalloc); CHKERRQ(ierr);
+
+    ierr = reg::GetRawPointerRead(m, &p_m); CHKERRQ(ierr);
+    ierr = reg::GetRawPointerWrite(mrt, &p_mrt); CHKERRQ(ierr);
+
+    // untimed (plans, buffers and the connections between the ranks are set up)
+    ierr = fft->FFT_R2C(p_m, xhat); CHKERRQ(ierr);
+    ierr = fft->FFT_C2R(xhat, p_mrt); CHKERRQ(ierr);
+#ifdef REG_HAS_CUDA
+    MPIcuFFT<ScalarType>* plan = fft->GetPlan();
+    ierr = reg::Assert(plan != NULL, "null pointer"); CHKERRQ(ierr);
+    plan->resetTimers();
+#endif
+
+    ierr = opt->ResetTimers(); CHKERRQ(ierr);
+    ierr = opt->ResetCounters(); CHKERRQ(ierr);
+    IntType n = opt->NumRepeats();
+    MPI_Barrier(PETSC_COMM_WORLD);
+    ierr = opt->StartTimer(reg::T2SEXEC); CHKERRQ(ierr);
+    runtime = -MPI_Wtime();
+    for (IntType i = 0; i < n; ++i) {
+        ierr = fft->FFT_R2C(p_m, xhat); CHKERRQ(ierr);
+        ierr = fft->FFT_C2R(xhat, p_mrt); CHKERRQ(ierr);
+    }
+#ifdef REG_HAS_CUDA
+    cudaDeviceSynchronize();
+#endif
+    runtime += MPI_Wtime();
+    ierr = opt->StopTimer(reg::T2SEXEC); CHKERRQ(ierr);
+    opt->SetRunTime(runtime);
+
+    ierr = reg::RestoreRawPointerWrite(mrt, &p_mrt); CHKERRQ(ierr);
+    ierr = reg::RestoreRawPointerRead(m, &p_m); CHKERRQ(ierr);
+
+    // round trip: c2r(r2c(m))/n = m
+    ierr = VecScale(mrt, 1.0/static_cast<ScalarType>(opt->m_Domain.ng)); CHKERRQ(ierr);
+    ierr = VecAXPY(mrt, -1.0, m); CHKERRQ(ierr);
+    ierr = VecNorm(mrt, NORM_2, &err); CHKERRQ(ierr);
+    ierr = VecNorm(m, NORM_2, &norm); CHKERRQ(ierr);
+
+    ss << "fft: grid " << opt->m_Domain.nx[0] << "x" << opt->m_Domain.nx[1] << "x" << opt->m_Domain.nx[2]
+       << ", " << nproc << (nproc == 1 ? " rank" : " ranks") << ", " << n << " forward and inverse FFTs";
+#ifdef REG_HAS_CUDA
+    if (plan->isSlab()) {
+        ss << "; slab decomposition (2D FFT, exchange, 1D FFT), MPI with "
+           << (plan->isCudaAware() ? "GPU buffers (CUDA-aware)" : "host buffers");
+    } else {
+        ss << "; one 3D FFT (cuFFT)";
+    }
+    ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
+    ss.str(std::string()); ss.clear();
+
+    // the maximum over the ranks of the times, and of the bytes sent
+    double local[6], global[6];
+    for (int d = 0; d < 2; ++d) {
+        const double calls = plan->getCalls(d) > 0 ? static_cast<double>(plan->getCalls(d)) : 1.0;
+        local[d] = plan->getTime(d)/calls;
+        local[2 + d] = plan->getCommTime(d)/calls;
+        local[4 + d] = static_cast<double>(plan->getSendBytes(d));
+    }
+    MPI_Allreduce(local, global, 6, MPI_DOUBLE, MPI_MAX, PETSC_COMM_WORLD);
+    const char* name[2] = {"forward (r2c)", "inverse (c2r)"};
+    for (int d = 0; d < 2; ++d) {
+        ss << std::left << std::setw(16) << name[d] << std::right << std::fixed << std::setprecision(3)
+           << std::setw(9) << 1e3*global[d] << " ms per FFT";
+        if (plan->isSlab()) {
+            ss << "; exchange " << std::setw(8) << 1e3*global[2 + d] << " ms, "
+               << std::setprecision(1) << 1e-6*global[4 + d] << " MB sent per rank";
+            if (global[2 + d] > 0) {
+                ss << ", " << std::setprecision(2) << 1e-9*global[4 + d]/global[2 + d] << " GB/s";
+            }
+        }
+        ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+    }
+#else
+    ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
+    ss.str(std::string()); ss.clear();
+    ss << std::left << std::setw(16) << "forward+inverse" << std::right << std::fixed << std::setprecision(3)
+       << std::setw(9) << 1e3*runtime/static_cast<double>(n > 0 ? n : 1) << " ms per pair";
+    ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
+    ss.str(std::string()); ss.clear();
+#endif
+    ss << std::left << std::setw(16) << "round trip" << std::right << "relative error "
+       << std::scientific << std::setprecision(2) << (norm > 0 ? err/norm : err);
+    ierr = reg::Msg(ss.str()); CHKERRQ(ierr);
+    ss.str(std::string()); ss.clear();
+
+    ierr = reg::FreeMemory(xhat); CHKERRQ(ierr);
+    if (m != NULL) {ierr = VecDestroy(&m); CHKERRQ(ierr); m = NULL;}
+    if (mrt != NULL) {ierr = VecDestroy(&mrt); CHKERRQ(ierr); mrt = NULL;}
 
     PetscFunctionReturn(ierr);
 }

@@ -36,7 +36,8 @@ ifeq ($(WITH_DEVELOP_EXTRA), yes)
 	CXXFLAGS += -DZEITGEIST_DEV
 endif
 
-ifeq ($(WITH_CUDA_MPI), yes)
+# CUDA-aware MPI: only in the GPU build (in the CPU build, REG_HAS_MPICUDA would select GPU code)
+ifeq ($(BUILD_GPU)$(WITH_CUDA_MPI), yesyes)
 	CXXFLAGS += -DREG_HAS_MPICUDA
 endif
 

@@ -23,6 +23,8 @@
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
+#include <cmath>
+#include <string>
 #include "UnitTestOpt.hpp"
 #include "CLAIRE.hpp"
 #include "CLAIREDivReg.hpp"
@@ -189,8 +191,8 @@ PetscErrorCode TestTrajectoryMultiGPU(reg::RegOpt *m_Opt) {
   } else {
     Msg("trajectory: departure points not checked on more than one rank");
   }
-  // baseline 1.2e-3 on one rank (cubic B-spline interpolation), 2.3e-3 on more ranks
-  // (cubic Lagrange; see gpuInterp3Dkernel)
+  // baseline 1.16e-3 on any number of ranks (cubic B-spline interpolation; previously 2.3e-3 on
+  // more than one rank, with cubic Lagrange; see gpuInterp3Dkernel)
   ierr = Check("trajectory: v at departure points, max rel. error", verr, 1E-2); CHKERRQ(ierr);
 
   ierr = Free(v);  CHKERRQ(ierr);
@@ -574,6 +576,111 @@ static PetscErrorCode DerivativeCheck(RegOpt* m_Opt, const Model& model, bool he
 }
 
 /********************************************************************
+ * @brief checks that the objective is discretized like its gradient.
+ * With zero images, the distance and its gradient are zero, so that
+ * J(v) = R(v), a quadratic form, and g(v) = R'(v); then R(v) = v'g(v)/2
+ * for any v. relerr = |J - v'g/2| / J at
+ * v = (sin(k2 x2), sin(k3 x3), sin(k1 x1)), k = nx/4 (pi/2 per grid cell).
+ * div(v) = 0, also by finite differences (each component is constant
+ * along its own axis), so that the penalty on div(v) of h1-seminorm-div
+ * is zero. At this frequency, a regularization norm computed by finite
+ * differences (8th order) is 6% too small (--pde-differentiation finite
+ * did this for h1-seminorm-div)
+ *******************************************************************/
+static PetscErrorCode RegularizationCheck(RegOpt* m_Opt, const Model& model, ScalarType& relerr) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+
+  reg::ScaField* m = nullptr;
+  reg::VecField* v = nullptr;
+  reg::CLAIRE* registration = nullptr;
+  Vec x = nullptr, g = nullptr;
+  ScalarType *p_v1 = nullptr, *p_v2 = nullptr, *p_v3 = nullptr;
+  ScalarType J = 0, vg = 0, k[3], x1, x2, x3;
+  const IntType nl = m_Opt->m_Domain.nl, ng = m_Opt->m_Domain.ng;
+  relerr = 0;
+
+  ierr = AllocateModel(registration, m_Opt, model); CHKERRQ(ierr);
+  ierr = AllocateOnce(v, m_Opt); CHKERRQ(ierr);
+  ierr = AllocateOnce(m, m_Opt); CHKERRQ(ierr);
+  ierr = VecSet(m->m_X, 0.0); CHKERRQ(ierr);
+
+  for (int j = 0; j < 3; ++j) k[j] = static_cast<ScalarType>(m_Opt->m_Domain.nx[j]/4);
+  ierr = VecGetArray(v->m_X1, &p_v1); CHKERRQ(ierr);
+  ierr = VecGetArray(v->m_X2, &p_v2); CHKERRQ(ierr);
+  ierr = VecGetArray(v->m_X3, &p_v3); CHKERRQ(ierr);
+  for (IntType i1 = 0; i1 < m_Opt->m_Domain.isize[0]; ++i1) {
+    for (IntType i2 = 0; i2 < m_Opt->m_Domain.isize[1]; ++i2) {
+      for (IntType i3 = 0; i3 < m_Opt->m_Domain.isize[2]; ++i3) {
+        x1 = m_Opt->m_Domain.hx[0]*static_cast<ScalarType>(i1 + m_Opt->m_Domain.istart[0]);
+        x2 = m_Opt->m_Domain.hx[1]*static_cast<ScalarType>(i2 + m_Opt->m_Domain.istart[1]);
+        x3 = m_Opt->m_Domain.hx[2]*static_cast<ScalarType>(i3 + m_Opt->m_Domain.istart[2]);
+        const IntType i = reg::GetLinearIndex(i1, i2, i3, m_Opt->m_Domain.isize);
+        p_v1[i] = sin(k[1]*x2);
+        p_v2[i] = sin(k[2]*x3);
+        p_v3[i] = sin(k[0]*x1);
+      }
+    }
+  }
+  ierr = VecRestoreArray(v->m_X1, &p_v1); CHKERRQ(ierr);
+  ierr = VecRestoreArray(v->m_X2, &p_v2); CHKERRQ(ierr);
+  ierr = VecRestoreArray(v->m_X3, &p_v3); CHKERRQ(ierr);
+
+  ierr = registration->SetControlVariable(v); CHKERRQ(ierr);
+  ierr = registration->InitializeSolver(); CHKERRQ(ierr);
+  ierr = registration->SetReferenceImage(m->m_X); CHKERRQ(ierr);
+  ierr = registration->SetTemplateImage(m->m_X); CHKERRQ(ierr);
+
+  ierr = VecCreate(x, 3*nl, 3*ng); CHKERRQ(ierr);
+  ierr = VecDuplicate(x, &g); CHKERRQ(ierr);
+  ierr = v->GetComponents(x); CHKERRQ(ierr);
+  // the objective solves the state equation, which the gradient needs
+  ierr = registration->EvaluateObjective(&J, x); CHKERRQ(ierr);
+  ierr = registration->EvaluateGradient(g, x); CHKERRQ(ierr);
+  ierr = VecTDot(x, g, &vg); CHKERRQ(ierr);
+  relerr = std::abs(J - 0.5*vg)/std::abs(J);
+
+  ierr = VecDestroy(&x); CHKERRQ(ierr);
+  ierr = VecDestroy(&g); CHKERRQ(ierr);
+  ierr = Free(m); CHKERRQ(ierr);
+  ierr = Free(v); CHKERRQ(ierr);
+  ierr = Free(registration); CHKERRQ(ierr);
+
+  PetscFunctionReturn(ierr);
+}
+
+/********************************************************************
+ * @brief runs the regularization check for the models with the l2
+ * distance (ncc is not defined for zero images), with spectral and with
+ * finite differences; restores the model of m_Opt afterwards
+ *******************************************************************/
+static PetscErrorCode RegularizationChecks(RegOpt* m_Opt, double tol) {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+  const DMType distance0 = m_Opt->m_Distance.type;
+  const RegNormType norm0 = m_Opt->m_RegNorm.type;
+  const RegModel model0 = m_Opt->m_RegModel;
+  const DifferentiationType diff0 = m_Opt->m_Diff.diffPDE;
+  const struct { DifferentiationType type; const char* name; } schemes[] = {
+    {SPECTRAL, "spectral"}, {FINITE, "finite"}, {FINITEGRADIENT, "finite-gradient"}};
+  for (const auto& scheme : schemes) {
+    m_Opt->m_Diff.diffPDE = scheme.type;
+    for (const Model& model : kModels) {
+      if (model.distance != SL2) continue;
+      ScalarType relerr = 0;
+      ierr = RegularizationCheck(m_Opt, model, relerr); CHKERRQ(ierr);
+      const std::string name = std::string("objective (") + model.name + ", " + scheme.name + "): |R - v'g/2| / R";
+      ierr = Check(name.c_str(), relerr, tol); CHKERRQ(ierr);
+    }
+  }
+  m_Opt->m_Distance.type = distance0;
+  m_Opt->m_RegNorm.type = norm0;
+  m_Opt->m_RegModel = model0;
+  m_Opt->m_Diff.diffPDE = diff0;
+  PetscFunctionReturn(ierr);
+}
+
+/********************************************************************
  * @brief runs the derivative check for all models; restores the model
  * of m_Opt afterwards
  *******************************************************************/
@@ -612,6 +719,8 @@ PetscErrorCode TestGradient(RegOpt *m_Opt) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
   std::cout << "starting gradient unit test" << std::endl;
+  // the objective is discretized like its gradient (exact identity, up to round-off)
+  ierr = RegularizationChecks(m_Opt, RoundoffTol(1E3)); CHKERRQ(ierr);
   // worst |fd/(w'g) - 1| along the gradient direction, over several step sizes: catches
   // missing scale factors (e.g. hd, ht), sign errors and factor-2 errors. Measured worst case
   // 0.10 (sl2, h1-seminorm) on 32^3/64^3 grids with nt = 4 and 16; see

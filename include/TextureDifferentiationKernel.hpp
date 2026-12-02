@@ -33,7 +33,6 @@ namespace reg {
     PetscErrorCode initConstants(const IntType*, const IntType*, const ScalarType*, const IntType*);
     PetscErrorCode computeGradient(ScalarType* , ScalarType* , ScalarType* , const ScalarType*, cudaTextureObject_t, IntType*, IntType*, IntType*, ScalarType*, bool mgpu=false);
     PetscErrorCode computeDivergence(ScalarType* , const ScalarType* , const ScalarType* , const ScalarType*, cudaTextureObject_t, IntType*, IntType*, IntType*,  ScalarType*, bool mgpu=false);
-    PetscErrorCode computeLaplacian(ScalarType* , const ScalarType*, cudaTextureObject_t, IntType*, IntType*, IntType*, ScalarType*,  ScalarType, bool mgpu=false);
     PetscErrorCode computeDivergenceX(ScalarType* , ScalarType*, IntType*, IntType*, IntType*, ScalarType*, bool mgpu=false);
     PetscErrorCode computeDivergenceY(ScalarType* , ScalarType*, IntType*, IntType*, IntType*,  ScalarType*, bool mgpu=false);
     PetscErrorCode computeDivergenceZ(ScalarType* , ScalarType*, IntType*, IntType*, IntType*,  ScalarType*, bool mgpu=false);

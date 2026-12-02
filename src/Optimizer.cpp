@@ -462,11 +462,6 @@ PetscErrorCode Optimizer::SetupTao() {
             ierr = TaoLineSearchSetType(linesearch, "armijo"); CHKERRQ(ierr);
             break;
         }
-        case OWARMIJOLS:
-        {
-            ierr = TaoLineSearchSetType(linesearch, "owarmijo"); CHKERRQ(ierr);
-            break;
-        }
         case MTLS:
         {
             ierr = TaoLineSearchSetType(linesearch, "more-thuente"); CHKERRQ(ierr);
@@ -598,6 +593,11 @@ PetscErrorCode Optimizer::Run(bool presolve) {
         ierr = this->m_Precond->Reset(); CHKERRQ(ierr);
     }
 
+    // the convergence test sets the criteria when it tests them; a solve that stops before
+    // (e.g., a zero gradient at the start) reports none, not those of the previous solve of a
+    // continuation
+    this->m_OptimizationProblem->SetConvergenceMessage("");
+
     ZeitGeist_define(CLAIRE);
     ZeitGeist_tick(CLAIRE);
     // solve optimization problem
@@ -660,28 +660,23 @@ PetscErrorCode Optimizer::GetSolution(Vec &x) {
 
 
 /********************************************************************
- * @brief get the solution status (convergence reason)
- * @param get solution status
+ * @brief whether the last solve converged, as claire reports it
+ * ("solver converged", exit code 0): set by the convergence test
+ * (CheckConvergenceGrad, CheckConvergenceGradObj). A line search that
+ * stops at a step below the bound without the stopping conditions is
+ * a stall (TAO_CONVERGED_STEPTOL), not a converged solve; reaching the
+ * maximum number of iterations counts as converged only if it was set
+ * (--newton-max-iter, --presolve-max-iter, --preset), not the default
  *******************************************************************/
 PetscErrorCode Optimizer::GetSolutionStatus(bool &converged) {
     PetscErrorCode ierr = 0;
-    TaoConvergedReason reason;
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
 
-    // check if we have solved the problem / set up tao
     ierr = Assert(this->m_Tao != NULL, "null pointer"); CHKERRQ(ierr);
-
-    // get solution
-    ierr = TaoGetConvergedReason(this->m_Tao, &reason); CHKERRQ(ierr);
-
-    converged = true;
-    if (reason < 0) {
-        if (reason != TAO_DIVERGED_MAXITS) {
-            converged = false;
-        }
-    }
+    ierr = Assert(this->m_OptimizationProblem != NULL, "null pointer"); CHKERRQ(ierr);
+    converged = this->m_OptimizationProblem->Converged();
 
     this->m_Opt->Exit(__func__);
 
@@ -712,16 +707,17 @@ PetscErrorCode Optimizer::Finalize() {
         std::cout << std::endl;
         std::cout << " convergence criteria" << std::endl;
         std::cout << std::endl;
-        std::cout << this->m_OptimizationProblem->GetConvergenceMessage();
+        if (this->m_OptimizationProblem->GetConvergenceMessage().empty()) {
+            std::cout << " none tested: the solver stopped before testing them" << std::endl << std::endl;
+        } else {
+            std::cout << this->m_OptimizationProblem->GetConvergenceMessage();
+        }
 
     }
 
     linelength = this->m_Opt->m_LineLength;
     line = std::string(linelength, '-');
-    filename = this->m_Opt->m_FileNames.xfolder + "/registration_results_metrics.csv";
     ierr = this->m_Opt->GetTimeToSolution(runtime); CHKERRQ(ierr);
-    if (rank==0)
-      outputcsvfile.open(filename, std::ios::out);
 
     if (!rank) {
        std::cout << line << std::endl;
@@ -734,6 +730,14 @@ PetscErrorCode Optimizer::Finalize() {
             << ", " << this->m_Opt->m_Monitor.detdgradmean
             << ", " << this->m_Opt->m_Monitor.detdgradmax << ")";
         ierr = Msg(ss.str()); CHKERRQ(ierr);
+        ss.str(std::string()); ss.clear();
+    }
+    // the gradient grew (e.g., a solve that stopped at the iteration limit)
+    if (this->m_Opt->m_Monitor.gradnorm0 > 0.0
+        && this->m_Opt->m_Monitor.gradnorm > this->m_Opt->m_Monitor.gradnorm0) {
+        ss << std::scientific << "the norm of the gradient (" << this->m_Opt->m_Monitor.gradnorm
+           << ") is larger than at the start (" << this->m_Opt->m_Monitor.gradnorm0 << ")";
+        ierr = WrngMsg(ss.str()); CHKERRQ(ierr);
         ss.str(std::string()); ss.clear();
     }
     // recorded for the exit code of claire (3 if not converged)
@@ -773,23 +777,29 @@ PetscErrorCode Optimizer::Finalize() {
         ierr = DbgMsg1(ss.str()); CHKERRQ(ierr);
         ss.str(std::string()); ss.clear();
 
-        if (rank==0) {
-          if (this->m_Opt->m_Monitor.detdgradcomputed) {
-            outputcsvfile << "jacobian min," << std::scientific << this->m_Opt->m_Monitor.detdgradmin << std::endl;
-            outputcsvfile << "jacobian max," << this->m_Opt->m_Monitor.detdgradmax << std::endl;
+        // the metrics, in the output folder or with the prefix of --output (as the other output
+        // files); without --output, none
+        if (rank == 0 && !this->m_Opt->m_FileNames.xfolder.empty()) {
+          filename = this->m_Opt->m_FileNames.xfolder + "registration_results_metrics.csv";
+          outputcsvfile.open(filename, std::ios::out);
+          if (!outputcsvfile.is_open()) {
+            ierr = WrngMsg("could not write " + filename); CHKERRQ(ierr);
+          } else {
+            if (this->m_Opt->m_Monitor.detdgradcomputed) {
+              outputcsvfile << "jacobian min," << std::scientific << this->m_Opt->m_Monitor.detdgradmin << std::endl;
+              outputcsvfile << "jacobian max," << this->m_Opt->m_Monitor.detdgradmax << std::endl;
+            }
+            outputcsvfile << "relative mismatch," << this->m_Opt->m_Monitor.dval/this->m_Opt->m_Monitor.dval0 << std::endl;
+            outputcsvfile << "NITER," << this->m_Opt->GetCounter(ITERATIONS) << std::endl;
+            outputcsvfile << "OBJEVAL," << this->m_Opt->GetCounter(OBJEVAL) << std::endl;
+            outputcsvfile << "HESSMATVEC," << this->m_Opt->GetCounter(HESSMATVEC) << std::endl;
+            outputcsvfile << "PDESOLVE," << this->m_Opt->GetCounter(PDESOLVE) << std::endl;
+            outputcsvfile << "relative gradient norm," << this->m_Opt->m_Monitor.gradnorm/this->m_Opt->m_Monitor.gradnorm0 << std::endl;
+            outputcsvfile << "runtime," << runtime << std::endl;
+            outputcsvfile.close();
           }
-          outputcsvfile << "relative mismatch," << this->m_Opt->m_Monitor.dval/this->m_Opt->m_Monitor.dval0 << std::endl;
-          outputcsvfile << "NITER," << this->m_Opt->GetCounter(ITERATIONS) << std::endl;
-          outputcsvfile << "OBJEVAL," << this->m_Opt->GetCounter(OBJEVAL) << std::endl;
-          outputcsvfile << "HESSMATVEC," << this->m_Opt->GetCounter(HESSMATVEC) << std::endl;
-          outputcsvfile << "PDESOLVE," << this->m_Opt->GetCounter(PDESOLVE) << std::endl;
-          outputcsvfile << "relative gradient norm," << this->m_Opt->m_Monitor.gradnorm/this->m_Opt->m_Monitor.gradnorm0 << std::endl;
-          outputcsvfile << "runtime," << runtime << std::endl;
         }
     }
-
-    if (rank==0)
-      outputcsvfile.close();
 
     // display info to user, once we're done
 //    ierr = TaoView(this->m_Tao, PETSC_VIEWER_STDOUT_WORLD); CHKERRQ(ierr);

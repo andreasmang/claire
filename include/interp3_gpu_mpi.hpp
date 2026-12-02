@@ -72,6 +72,7 @@ struct Interp3_Plan_GPU{
   thrust::device_ptr<ScalarType> query_send;
   size_t query_points_send_capacity;
   int neighbour_query_send_width;
+  int ghost_width;  // the ghost planes in x of the input of interpolate (allocate)
   bool query_baked;
   int* query_send_offset;
   

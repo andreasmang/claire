@@ -476,174 +476,137 @@ void GhostPlan::share_top_bottom(ScalarType* ghost_data,  double* timers) {
 #endif
 }
 
+/********************************************************************
+ * @brief the x-slab of rank p of nprocs for n planes, as the FFT
+ * (mpicufft) distributes them: the first n % nprocs ranks have one
+ * plane more
+ *******************************************************************/
+static void SlabOfRank(int n, int nprocs, int p, int& start, int& size) {
+  const int q = n/nprocs, r = n%nprocs;
+  size = q + (p < r ? 1 : 0);
+  start = p*q + (p < r ? p : r);
+}
+
+/********************************************************************
+ * @brief the rank whose x-slab has plane i (0 <= i < n)
+ *******************************************************************/
+static int OwnerOfPlane(int i, int n, int nprocs) {
+  const int q = n/nprocs, r = n%nprocs;
+  if (i < r*(q + 1)) return i/(q + 1);
+  return r + (i - r*(q + 1))/q;
+}
+
+/********************************************************************
+ * @brief the ghost planes of rank p (g on each side, periodic in x)
+ * as segments: the ghost array holds the planes start-g, ...,
+ * start+size+g-1 (mod n); each segment is a run of planes that one
+ * rank has as consecutive local planes
+ *******************************************************************/
+static void GhostSegments(int n, int nprocs, int p, int g, std::vector<GhostPlan::Segment>& segs) {
+  int start, size;
+  SlabOfRank(n, nprocs, p, start, size);
+  segs.clear();
+  for (int side = 0; side < 2; ++side) {
+    const int first = (side == 0) ? start - g : start + size;  // the global index of the first plane
+    const int dst0 = (side == 0) ? 0 : g + size;                // its index in the ghost array
+    for (int j = 0; j < g; ++j) {
+      const int i = ((first + j)%n + n)%n;
+      const int owner = OwnerOfPlane(i, n, nprocs);
+      int ostart, osize;
+      SlabOfRank(n, nprocs, owner, ostart, osize);
+      const int src = i - ostart;
+      if (!segs.empty() && segs.back().rank == owner && segs.back().src + segs.back().count == src
+          && segs.back().dst + segs.back().count == dst0 + j) {
+        ++segs.back().count;
+      } else {
+        segs.push_back({owner, src, dst0 + j, 1, static_cast<int>(segs.size())});
+      }
+    }
+  }
+}
+
+/********************************************************************
+ * @brief the segments of share_ghost_x: which planes this rank
+ * receives (or copies from itself) and which it sends; every rank
+ * computes the segments of all ranks from the distribution of the
+ * planes, so no communication is needed
+ *******************************************************************/
+void GhostPlan::setup_ghost_x() {
+  MPI_Comm col_comm = this->m_Opt->m_Domain.colcomm;
+  int nprocs_x;
+  MPI_Comm_rank(col_comm, &this->procid_x);
+  MPI_Comm_size(col_comm, &nprocs_x);
+  const int n = static_cast<int>(this->m_Opt->m_Domain.nx[0]);
+
+  int start, size;
+  SlabOfRank(n, nprocs_x, this->procid_x, start, size);
+  if (start != this->istart[0] || size != this->isize[0]) {
+    std::cerr << "GhostPlan: the x-slab of rank " << this->procid_x << " is (start, size) = ("
+              << this->istart[0] << ", " << this->isize[0] << "), expected (" << start << ", "
+              << size << ")" << std::endl;
+    MPI_Abort(MPI_COMM_WORLD, 1);
+  }
+
+  GhostSegments(n, nprocs_x, this->procid_x, this->g_size, this->recv_segments);
+  this->send_segments.clear();
+  std::vector<Segment> segs;
+  for (int p = 0; p < nprocs_x; ++p) {
+    if (p == this->procid_x) continue;
+    GhostSegments(n, nprocs_x, p, this->g_size, segs);
+    for (const Segment& s : segs) {
+      if (s.rank == this->procid_x) this->send_segments.push_back({p, s.src, s.dst, s.count, s.tag});
+    }
+  }
+  this->ghost_x_ready = true;
+}
+
+/********************************************************************
+ * @brief the ghost array of the local x-slab: g_size planes on each
+ * side (periodic in x), then the local planes: ghost_data holds the
+ * planes istart-g_size, ..., istart+isize+g_size-1 (mod nx). The
+ * ghost planes may come from several ranks (if g_size exceeds the
+ * planes of a neighbor, e.g., 10 ghost planes for the B-spline
+ * interpolation with 8 planes per rank; previously the ghost planes
+ * were not set in that case) and from this rank itself (on few ranks)
+ *******************************************************************/
 void GhostPlan::share_ghost_x(const ScalarType* data, ScalarType* ghost_data) {
-	int nprocs, procid;
-	MPI_Comm_rank(MPI_COMM_WORLD, &procid);
-	MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
+  if (!this->ghost_x_ready) this->setup_ghost_x();
 
-	double timers[4] = {0,0,0,0};
+  const size_t plane = static_cast<size_t>(this->isize[1])*static_cast<size_t>(this->isize[2]);
+  MPI_Comm col_comm = this->m_Opt->m_Domain.colcomm;
 
-	if (g_size == 0) {
-		cudaMemcpy(ghost_data, data, sizeof(ScalarType)*this->m_Opt->m_Domain.nl, cudaMemcpyDeviceToDevice);
-		return;
-	}
+  // MPI reads data on its own streams: the kernels that write it must be done
+  cudaDeviceSynchronize();
 
-	if (g_size > isize[0]) {
-		std::cout
-				<< "g_size greater than isize not supported."
-				<< std::endl;
-		return;
-	}
-
-	
-	MPI_Comm col_comm = this->m_Opt->m_Domain.colcomm;
-	int nprocs_c, procid_c;
-	MPI_Comm_rank(col_comm, &procid_c);
-	MPI_Comm_size(col_comm, &nprocs_c);
-
-	/* Halo Exchange along x axis
-	 * Phase 1: Write local data to be sent to the bottom process
-	 */
-#ifdef VERBOSE2
-	PCOUT<<"\nGB Col Communication\n";
-#endif
-
-	int bs_buf_size = g_size * isize[2] * (isize[1]);
-  
-	// snafu: not really necessary to do memcpy, you can simply use padded_data directly
-  const ScalarType* BS = &data[(isize[0] - g_size) * isize[2] * (isize[1])];
-
-
-  /* Phase 2: Send your data to your bottom process
-	 * First question is who is your bottom process?
-	 */
-	int dst_s = (procid_c + 1) % nprocs_c;
-	int dst_r = (procid_c - 1) % nprocs_c;
-	if (procid_c == 0)
-		dst_r = nprocs_c - 1;
-	MPI_Request bs_s_request, bs_r_request;
-	MPI_Status ierr;
-  
   ZeitGeist_define(GHOST_COMM);
   ZeitGeist_tick(GHOST_COMM);
-	timers[0]+=-MPI_Wtime();
-	MPI_Isend(&BS[0], bs_buf_size, MPI_T, dst_s, 0, col_comm, &bs_s_request);
-	MPI_Irecv(&GT[0], bs_buf_size, MPI_T, dst_r, 0, col_comm, &bs_r_request);
-	timers[0]+=+MPI_Wtime();
+  std::vector<MPI_Request> requests;
+  requests.reserve(this->recv_segments.size() + this->send_segments.size());
+  for (const Segment& s : this->recv_segments) {
+    if (s.rank == this->procid_x) continue;
+    requests.push_back(MPI_REQUEST_NULL);
+    MPI_Irecv(&ghost_data[s.dst*plane], static_cast<int>(s.count*plane), MPI_T, s.rank, s.tag,
+              col_comm, &requests.back());
+  }
+  for (const Segment& s : this->send_segments) {
+    requests.push_back(MPI_REQUEST_NULL);
+    MPI_Isend(&data[s.src*plane], static_cast<int>(s.count*plane), MPI_T, s.rank, s.tag,
+              col_comm, &requests.back());
+  }
 
-  // Do cudamemcpys while waiting for MPI to finish
-  // overlap communication and copying
-	MPI_Wait(&bs_s_request, &ierr);
-	MPI_Wait(&bs_r_request, &ierr);
-  ZeitGeist_tock(GHOST_COMM);
-  
-	cudaMemcpy(&ghost_data[g_size * isize[2] * isize[1]], 
-	            &data[0], 
-	            isize[0] * isize[2] * isize[1] * sizeof(ScalarType), cudaMemcpyDeviceToDevice);
-	cudaMemcpy(&ghost_data[0], 
-	            &GT[0], 
-	            g_size * isize[2] * isize[1] * sizeof(ScalarType), cudaMemcpyDeviceToDevice);
+  // the local planes, and the ghost planes this rank has itself
+  cudaMemcpy(&ghost_data[this->g_size*plane], data, this->isize[0]*plane*sizeof(ScalarType),
+             cudaMemcpyDeviceToDevice);
+  for (const Segment& s : this->recv_segments) {
+    if (s.rank != this->procid_x) continue;
+    cudaMemcpy(&ghost_data[s.dst*plane], &data[s.src*plane], s.count*plane*sizeof(ScalarType),
+               cudaMemcpyDeviceToDevice);
+  }
 
-#ifdef VERBOSE2
-	if(procid==0) {
-		std::cout<<"procid= "<<procid<<" padded_array=\n";
-		for (int i=0;i<isize[0];++i) {
-			for (int j=0;j<isize[1]+2*g_size;++j)
-			std::cout<<padded_data[(i*(isize[1]+2*g_size)+j)*isize[2]]<<" ";
-			std::cout<<"\n";
-		}
-
-		std::cout<<"procid= "<<procid<<" dst_s="<<dst_s<<" BS_array=\n";
-		for (int i=0;i<g_size;++i) {
-			for (int j=0;j<isize[1]+2*g_size;++j)
-			std::cout<<BS[(i*(isize[1]+2*g_size)+j)*isize[2]]<<" ";
-			std::cout<<"\n";
-		}
-	}
-	sleep(1);
-	if(procid==2) {
-		std::cout<<"procid= "<<procid<<" dst_r="<<dst_r<<" GT=\n";
-		for (int i=0;i<g_size;++i) {
-			for (int j=0;j<isize[1]+2*g_size;++j)
-			std::cout<<GT[(i*(isize[1]+2*g_size)+j)*isize[2]]<<" ";
-			std::cout<<"\n";
-		}
-	}
-
-	PCOUT<<"\nGB Col Communication\n";
-#endif
-
-	/* Phase 3: Now do the exact same thing for the right ghost side */
-	int ts_buf_size = g_size * isize[2] * (isize[1]); // isize[1] now includes two side ghost cells
-
-	// snafu: not really necessary to do memcpy, you can simply use padded_data directly
-	//memcpy(TS,padded_data,ts_buf_size*sizeof(ScalarType));
-	const ScalarType* TS = &data[0];
-
-	/* Phase 4: Send your data to your right process
-	 * First question is who is your right process?
-	 */
-	MPI_Request ts_s_request, ts_r_request;
-	dst_s = (procid_c - 1) % nprocs_c;
-	dst_r = (procid_c + 1) % nprocs_c;
-	if (procid_c == 0)
-		dst_s = nprocs_c - 1;
-  
-  ZeitGeist_tick(GHOST_COMM);
-	timers[0]+=-MPI_Wtime();
-	MPI_Isend(&TS[0], ts_buf_size, MPI_T, dst_s, 0, col_comm, &ts_s_request);
-	MPI_Irecv(&GT[0], ts_buf_size, MPI_T, dst_r, 0, col_comm, &ts_r_request);
-	MPI_Wait(&ts_s_request, &ierr);
-	MPI_Wait(&ts_r_request, &ierr);
-	timers[0]+=+MPI_Wtime();
+  MPI_Waitall(static_cast<int>(requests.size()), requests.data(), MPI_STATUSES_IGNORE);
   ZeitGeist_tock(GHOST_COMM);
 
-#ifdef VERBOSE2
-	if(procid==0) {
-		std::cout<<"procid= "<<procid<<" padded_array=\n";
-		for (int i=0;i<isize[0];++i) {
-			for (int j=0;j<isize[1]+2*g_size;++j)
-			std::cout<<padded_data[(i*(isize[1]+2*g_size)+j)*isize[2]]<<" ";
-			std::cout<<"\n";
-		}
-
-		std::cout<<"procid= "<<procid<<" dst_s="<<dst_s<<" BS_array=\n";
-		for (int i=0;i<g_size;++i) {
-			for (int j=0;j<isize[1]+2*g_size;++j)
-			std::cout<<TS[(i*(isize[1]+2*g_size)+j)*isize[2]]<<" ";
-			std::cout<<"\n";
-		}
-	}
-	sleep(1);
-	if(procid==2) {
-		std::cout<<"procid= "<<procid<<" dst_r="<<dst_r<<" GB=\n";
-		for (int i=0;i<g_size;++i) {
-			for (int j=0;j<isize[1]+2*g_size;++j)
-			std::cout<<GB[(i*(isize[1]+2*g_size)+j)*isize[2]]<<" ";
-			std::cout<<"\n";
-		}
-	}
-#endif
-
-	cudaMemcpy(&ghost_data[(isize[0] + g_size) * isize[2] * isize[1]], 
-	            &GT[0],
-	            g_size * isize[2] * isize[1] * sizeof(ScalarType), cudaMemcpyDeviceToDevice);
-
-#ifdef VERBOSE2
-	if(procid==0) {
-		std::cout<<"\n final ghost data\n";
-		for (int i=0;i<isize[0]+2*g_size;++i) {
-			for (int j=0;j<isize[1]+2*g_size;++j)
-			std::cout<<ghost_data[(i*(isize[1]+2*g_size)+j)*isize[2]]<<" ";
-			std::cout<<"\n";
-		}
-	}
-#endif
-
-  
   if (this->m_Opt->m_Verbosity > 2) reg::DbgMsg("ghost points shared");
-
-	return;
 }
 
 void GhostPlan::share_ghost_xy(const ScalarType* data, ScalarType* ghost_data) {

@@ -118,6 +118,7 @@ void Register(OptionTable& t, Settings& s, bool commands = false) {
     });
     t.NoEffect("-lowmem");
     t.NoEffect("-ffttol", 1, "the FFT threshold is not used");
+    t.Removed("--old-scheme", 1, "always spectral");
     if (commands) {
         t.Legacy("-regjac", [](const OptionTable::LegacyReader&) {
             return OptionTable::LegacyForm{{"regularization", "--save", "jacobian"}, "", ""};
@@ -355,6 +356,12 @@ int main() {
         Check(d.size() == 3 && d[0].use == "--template a.nii --template b.nii" && d[1].use.empty()
               && d[2].note == "the FFT threshold is not used", "old forms reported (new form, no effect, note)");
         CheckError(t, {"-mtc", "2", "a.nii"}, "option -mtc needs a value");
+        Settings s3; OptionTable t3; Register(t3, s3);
+        t3.Parse({"--old-scheme", "finite", "--old-scheme=mixed", "--time-steps", "5"});
+        const auto& d3 = t3.DeprecatedUsed();
+        Check(s3.nt == 5 && d3.size() == 1 && d3[0].name == "--old-scheme" && d3[0].use.empty()
+              && d3[0].note == "always spectral", "removed option accepted with its value (also --name=value; reported once)");
+        CheckError(t3, {"--old-scheme"}, "option --old-scheme needs a value");
         Settings s2; OptionTable t2; Register(t2, s2, true);
         t2.Parse({"-regjac", "--save", "velocity", "regularization"});
         Check(t2.SelectedCommand() == "regularization" && s2.saved == 3, "old form that selects a command (given again)");
@@ -420,7 +427,9 @@ int main() {
         rejected([&]() { t.Flag("--flag", &s.flag, "negation taken"); });
         rejected([&]() { t.Flag("--no-flag", &s.flag, "negation of --flag"); });
         rejected([&]() { t.NoEffect("--two-dashes"); });
-        Check(n == 11, "duplicate, reserved and malformed names rejected (" + std::to_string(n) + " of 11)");
+        rejected([&]() { t.Removed("-one-dash"); });
+        rejected([&]() { t.Removed("--time-steps"); });
+        Check(n == 13, "duplicate, reserved and malformed names rejected (" + std::to_string(n) + " of 13)");
     }
 
     std::cout << "option table test: " << g_checks << " checks, " << g_failures << " failed" << std::endl;

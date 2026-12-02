@@ -342,13 +342,13 @@ PetscErrorCode Spectral::LowPassFilter(ComplexType *xHat, ScalarType pct) {
 }
 
 /********************************************************************
- * @brief Low pass filter
+ * @brief high pass filter (the complement of LowPassFilter)
  *******************************************************************/
 PetscErrorCode Spectral::HighPassFilter(ComplexType *xHat, ScalarType pct) {
     PetscErrorCode ierr = 0;
     PetscFunctionBegin;
     
-    ierr = this->m_kernel.LowPassFilter(xHat, pct); CHKERRQ(ierr);
+    ierr = this->m_kernel.HighPassFilter(xHat, pct); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
 }
@@ -470,7 +470,7 @@ PetscErrorCode Spectral::ProlongMerge(ComplexType *xf, const ComplexType *xc, Sp
 }
 
 /********************************************************************
- * @brief Prolong from lower Grid
+ * @brief scale the spectral coefficients
  *******************************************************************/
 PetscErrorCode Spectral::Scale(ComplexType *x, ScalarType scale) {
     PetscErrorCode ierr = 0;

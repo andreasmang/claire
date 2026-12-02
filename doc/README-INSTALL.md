@@ -186,7 +186,7 @@ The [makefile](https://github.com/andreasmang/claire/blob/gpu/makefile) also con
 | WITH_NIFTI     | build with `niftilib`                                 | yes     | yes; no       |
 | WITH_DEBUG     | build with additional debug informations              | no      | yes; no       |
 | WITH_DEVELOP   | build CLAIRE additional development informations      | no      | yes; no       |
-| WITH_CUDA_MPI  | MPI is CUDA-aware                                     | no      | yes, no       |
+| WITH_CUDA_MPI  | MPI is CUDA-aware: the ranks exchange their data (FFT, interpolation) in GPU memory; with `no`, through host memory (GPU build only) | yes     | yes, no       |
 | BUILD_TARGET   | target CPU architecture                               | X86     | X86; POWER9   |
 | GPU_VERSION    | compute capability of the GPU, e.g. 70, 80, 89, 90    |         | Compute Capability |
 | CPP_VERSION    | C++ Standard to use                                   | c++14   | c++11; c++14  |
@@ -322,7 +322,7 @@ GPU types on the cluster and the matching `GPU_VERSION` (build the dependencies 
 
 ## Troubleshooting / Known Issues <a name="faq"></a>
 
-* if MPI is not compiled with CUDA-aware options, add the file `.petscrc` to the working directory and add the option `-use_gpu_aware_mpi 0`, or build the dependencies with `make WITH_CUDA_MPI=no` (then `env_source.sh` sets this option)
+* if MPI is not compiled with CUDA-aware options, build CLAIRE with `make WITH_CUDA_MPI=no`, and add the file `.petscrc` to the working directory with the option `-use_gpu_aware_mpi 0`, or build the dependencies with `make WITH_CUDA_MPI=no` (then `env_source.sh` sets this option)
 * CUDA >= 11.0 is only supported with PETSc >= 3.14.
 * Kepler GPUs work with PETSc 3.12.4  (others not tested)
 * Compiling PETSc with CUDA support on nodes without GPUs fails unless `GPU_VERSION` is set, because PETSc's configure otherwise detects the GPU
@@ -331,4 +331,4 @@ GPU types on the cluster and the matching `GPU_VERSION` (build the dependencies 
 * `error while loading shared libraries: libpetsc.so...` when you run a binary: source `deps/env_source.sh` and load the modules you built with
 * the PETSc download address `ftp.mcs.anl.gov` does not have all releases; the dependency makefile downloads from `web.cels.anl.gov`
 * PNETCDF is currently not tested for GPUs
-* The GPU version of CLAIRE can currently only be compiled in single precision. This limits the selection of regularization operators to H1-type regularization only. There are issues with the numerical accuracy of H2- and H3-type regularization operators for single precision. Applying these operators requires a compilation in double precision (available on the GPU branch) 
+* The GPU version of CLAIRE can only be compiled in single precision (it stops with "GPU build only supports single precision" if `WITH_DOUBLE=yes`; the CPU version in the `cpu` branch can be compiled in double precision). In single precision, the H2-type norms (`h2-seminorm`, `h2-norm`) work for small regularization parameters (e.g., `--beta 1e-3` or `1e-4`, also on the NIREP images, 256x300x256), but they need considerably more Hessian matrix-vector products than the H1-type norms, and for larger parameters (e.g., the default `--beta 1e-2`) the solver stalls on large grids: the operator amplifies the round-off of the velocity, which limits how far the gradient can be reduced. The H3-type norms do not converge. Use the H1-type norms (the default) unless you need smoother velocities.

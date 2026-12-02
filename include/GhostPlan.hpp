@@ -51,7 +51,23 @@ struct GhostPlan {
     void share_ghost_xy(const ScalarType* data, ScalarType* ghost_data);
     
     void share_ghost_x(const ScalarType* data, ScalarType* ghost_data);
-    
+
+    // share_ghost_x: the ghost planes come in runs of consecutive planes ("segments"), each from
+    // one rank: from several ranks if g_size exceeds the planes of a neighbor, and from this rank
+    // itself on few ranks (by periodicity)
+    struct Segment {
+      int rank;   // the rank that sends (recv_segments) or receives (send_segments) the planes
+      int src;    // the first plane, in the local planes of the sending rank
+      int dst;    // the first plane, in the ghost array of the receiving rank
+      int count;  // the number of planes
+      int tag;    // the MPI tag (the index of the segment on the receiving rank)
+    };
+    std::vector<Segment> recv_segments;  // the ghost planes of this rank
+    std::vector<Segment> send_segments;  // the planes of this rank that other ranks need
+    bool ghost_x_ready = false;
+    int procid_x = 0;                    // the rank in colcomm (the index of the x-slab)
+    void setup_ghost_x();
+
     void share_left_right(const ScalarType* data, double* timers);
 
     void share_top_bottom(ScalarType* ghost_data, double* timers);

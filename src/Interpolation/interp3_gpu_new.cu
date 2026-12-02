@@ -62,8 +62,9 @@ inline T rec4_fmaf(T a, T b, T c, T d, T e, T f, T g, T h) {
     return fmaf(a, b, fmaf(c, d, fmaf( e, f, g*h)));
 }
 
-__global__ void interp0gpu(float* m, float* q1, float* q2, float *q3, float *q, dim3 nx) {
+__global__ void interp0gpu(float* m, float* q1, float* q2, float *q3, float *q, dim3 nx, int nl) {
   int i = threadIdx.x + blockIdx.x*blockDim.x;
+  if (i >= nl) return;
   int x1 = q1[i];
   int x2 = q2[i];
   int x3 = q3[i];
@@ -73,7 +74,8 @@ __global__ void interp0gpu(float* m, float* q1, float* q2, float *q3, float *q, 
 void interp0(float* m, float* q1, float* q2, float* q3, float* q, int nx[3]) {
   dim3 n(nx[0], nx[1], nx[2]);
   int nl = nx[0]*nx[1]*nx[2];
-  interp0gpu<<<nl/256,256>>>(m,q1,q2,q3,q,n);
+  // round up: nl/256 blocks left out the last nl % 256 points
+  interp0gpu<<<(nl + 255)/256,256>>>(m,q1,q2,q3,q,n,nl);
 }
 
 /********************************************************************
@@ -175,7 +177,7 @@ __global__ void prefilter_z(float* dfz, float* f, int3 nl) {
     
   int lid,rid;
   // fill in periodic images in shared memory array 
-  if (threadIdx.x < HALO) {
+  if (threadIdx.x < HALO && j < nl.y) {  // rows j >= nl.y would read past the array
     lid = k%nl.z-HALO;
     if (lid<0) lid+=nl.z;
     s_f[sj][sk-HALO] = f[i*nl.y*nl.z + j*nl.z + lid];
@@ -246,7 +248,7 @@ __global__ void prefilter_y(float* dfy, float* f, int3 nl) {
   sj = threadIdx.y + HALO;
   int y = syy*blockIdx.y + threadIdx.y;
   // fill in periodic images in shared memory array 
-  if (threadIdx.y < HALO) {
+  if (threadIdx.y < HALO && k < nl.z) {  // columns k >= nl.z would read past the array
     lid = y%nl.y-HALO;
     if (lid<0) lid+=nl.y;
     s_f[sj-HALO][sk] = f[i*nl.y*nl.z + lid*nl.z + k];
@@ -324,7 +326,7 @@ __global__ void prefilter_x(float* dfx, float* f, int3 nl) {
   si = threadIdx.y + HALO;
   int x = syy*blockIdx.y + threadIdx.y;
   // fill in periodic images in shared memory array 
-  if (threadIdx.y < HALO) {
+  if (threadIdx.y < HALO && k < nl.z) {  // columns k >= nl.z would read past the array
     lid = x%nl.x-HALO;
     if (lid<0) lid+=nl.x;
     s_f[si-HALO][sk] = f[lid*nl.y*nl.z + j*nl.z + k];
@@ -729,6 +731,7 @@ __global__ void cubicTex3DSlowSpline(cudaTextureObject_t tex,
  * @parm[in] inv_reg_extent inverse of the dimension of the 3D grid (1/nx, 1/ny, 1/nz)
  * @parm[out] interpolated value
  *******************************************************************/
+template<bool MGPU>  // MGPU: the query points of Interp3_Plan_GPU (more than one rank; getCoordinates)
 __global__ void cubicTex3DFastSpline(cudaTextureObject_t tex,
                                         const PetscScalar* xq1, const PetscScalar* xq2, const PetscScalar* xq3,
                                         PetscScalar* yo,
@@ -740,7 +743,11 @@ __global__ void cubicTex3DFastSpline(cudaTextureObject_t tex,
     if (tid < nq) {
         //float3 coord_grid = make_float3(zq[tid], yq[tid], xq[tid]);
         float3 coord_grid;
-        getCoordinatesBlock(&coord_grid.z, &coord_grid.y, &coord_grid.x, xq, tid);
+        if (MGPU) {
+          getCoordinates(&coord_grid.z, &coord_grid.y, &coord_grid.x, xq, tid);
+        } else {
+          getCoordinatesBlock(&coord_grid.z, &coord_grid.y, &coord_grid.x, xq, tid);
+        }
         // shift the coordinate from [0,extent] to [-0.5, extent-0.5]
         const float3 index = floor(coord_grid);
         const float3 fraction = coord_grid - index;
@@ -1019,6 +1026,15 @@ __global__ void interp3D_kernel_linear(
 
 
 /********************************************************************
+ * @brief the ghost planes in x that the interpolation of order
+ * iporder needs on more than one rank: the stencil, and for the cubic
+ * B-spline the HALO planes of its prefilter (see gpuInterp3Dkernel)
+ *******************************************************************/
+int gpuInterpGhostWidth(int iporder) {
+    return (iporder == 3) ? 3 + HALO : iporder;
+}
+
+/********************************************************************
  * @brief host function to do interpolation of a scalar field
  * @parm[in] yi input data values 
  * @parm[in] xq1,yq1,zq1 query coordinates
@@ -1026,6 +1042,7 @@ __global__ void interp3D_kernel_linear(
  * @parm[in] nx array denoting number of query coordinates in each dimension 
  * @parm[out] yo interpolated values
  * @parm[out] interp_time time for computing the interpolation
+ * @parm[in] nghost ghost planes in x of yi on each side (more than one rank)
  *******************************************************************/
 void gpuInterp3Dkernel(
            PetscScalar* yi,
@@ -1038,16 +1055,22 @@ void gpuInterp3Dkernel(
            cudaExtent yi_extent,
            const float3 inv_nx,
            long int nq,
-           cudaStream_t* stream)
+           cudaStream_t* stream,
+           int nghost)
 {
     
     int nprocs;
     MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
 
-    // SET cubic interpolation type here
+    // cubic: B-spline interpolation (a prefilter, then the interpolation). On more than one
+    // rank, yi is the local x-slab with nghost ghost planes on each side; the prefilter of a
+    // plane uses HALO planes on each side, so with nghost >= 3 + HALO (gpuInterpGhostWidth) the
+    // prefiltered values of the planes the interpolation uses (the slab and 3 ghost planes on
+    // each side) are those of one rank. With fewer ghost planes (e.g., the unit tests with 3),
+    // cubic Lagrange interpolation, which needs no prefilter (previously always on more than
+    // one rank, so the results depended on the number of ranks)
     enum CUBIC_INTERP_TYPE interp_type = FAST_LAGRANGE;
-    //enum CUBIC_INTERP_TYPE interp_type = SLOW_LAGRANGE;
-    if (nprocs == 1)
+    if (nprocs == 1 || nghost >= 3 + HALO)
       interp_type = FAST_SPLINE;
 
     cudaPitchedPtr yi_cudaPitchedPtr;
@@ -1057,16 +1080,9 @@ void gpuInterp3Dkernel(
       //cudaMemcpyToSymbol(d_nz, &nx[2], sizeof(int), 0, cudaMemcpyHostToDevice);
       switch (interp_type) {
         case FAST_SPLINE:
-          if (nprocs == 1) {
-            CubicBSplinePrefilter3D_fast(yi, nx, tmp1, tmp2);
-            yi_cudaPitchedPtr = make_cudaPitchedPtr(static_cast<void*>(tmp1), nx[2]*sizeof(float), nx[2], nx[1]);
-          }
-            break;
         case SLOW_SPLINE:
-          if (nprocs == 1 ) {
             CubicBSplinePrefilter3D_fast(yi, nx, tmp1, tmp2);
             yi_cudaPitchedPtr = make_cudaPitchedPtr(static_cast<void*>(tmp1), nx[2]*sizeof(float), nx[2], nx[1]);
-          }
             break;
         case FAST_LAGRANGE:
             yi_cudaPitchedPtr = make_cudaPitchedPtr(static_cast<void*>(yi), nx[2]*sizeof(float), nx[2], nx[1]);
@@ -1099,7 +1115,7 @@ void gpuInterp3Dkernel(
       case 3:
         switch (interp_type) {
           case FAST_SPLINE:
-              cubicTex3DFastSpline<<<blocks,threads, 0, *stream>>>(yi_tex, xq[0], xq[1], xq[2], yo, inv_nx, nq);
+              cubicTex3DFastSpline<false><<<blocks,threads, 0, *stream>>>(yi_tex, xq[0], xq[1], xq[2], yo, inv_nx, nq);
               break;
           case SLOW_SPLINE:
               cubicTex3DSlowSpline<<<blocks,threads, 0, *stream>>>(yi_tex, xq[0], xq[1], xq[2], yo, inv_nx, nq);
@@ -1121,8 +1137,8 @@ void gpuInterp3Dkernel(
       case 3:
         switch (interp_type) {
           case FAST_SPLINE:
-              break;
           case SLOW_SPLINE:
+              cubicTex3DFastSpline<true><<<blocks,threads, 0, *stream>>>(yi_tex, xq[0], xq[1], xq[2], yo, inv_nx, nq);
               break;
           case FAST_LAGRANGE:
               mgpu_cubicTex3DFastLagrange<<<blocks,threads, 0, *stream>>>(yi_tex, xq[0], xq[1], xq[2], yo, inv_nx, nq);
@@ -1154,7 +1170,8 @@ void gpuInterp3D(
            long int nq,
            cudaTextureObject_t yi_tex,
            int iporder,
-           float* interp_time)
+           float* interp_time,
+           int nghost)
 {
     int nx[3];
     nx[0] = inx[0]; nx[1] = inx[1]; nx[2] = inx[2];
@@ -1169,7 +1186,7 @@ void gpuInterp3D(
     cudaStream_t stream;
     cudaStreamCreate(&stream);
 
-    gpuInterp3Dkernel(yi,xq,yo,tmp1,tmp2,nx,yi_tex,iporder,yi_extent,inv_nx,nq, &stream);
+    gpuInterp3Dkernel(yi,xq,yo,tmp1,tmp2,nx,yi_tex,iporder,yi_extent,inv_nx,nq, &stream, nghost);
 
     cudaStreamSynchronize(stream);
     cudaStreamDestroy(stream);
@@ -1192,7 +1209,8 @@ void gpuInterpVec3D(
            const PetscScalar** xq,
            PetscScalar* yo1, PetscScalar* yo2, PetscScalar* yo3,
            float *tmp1, float* tmp2,
-           IntType*  inx, long int nq, cudaTextureObject_t yi_tex, int iporder, float* interp_time)
+           IntType*  inx, long int nq, cudaTextureObject_t yi_tex, int iporder, float* interp_time,
+           int nghost)
 {
     int nx[3];
     nx[0] = inx[0]; nx[1] = inx[1]; nx[2] = inx[2];
@@ -1211,9 +1229,9 @@ void gpuInterpVec3D(
       cudaStreamCreate(&stream[i]);
     }
 
-    gpuInterp3Dkernel(yi1,xq,yo1,tmp1,tmp2,nx,yi_tex,iporder,yi_extent,inv_nx,nq, &stream[0]);
-    gpuInterp3Dkernel(yi2,xq,yo2,tmp1,tmp2,nx,yi_tex,iporder,yi_extent,inv_nx,nq, &stream[1]);
-    gpuInterp3Dkernel(yi3,xq,yo3,tmp1,tmp2,nx,yi_tex,iporder,yi_extent,inv_nx,nq, &stream[2]);
+    gpuInterp3Dkernel(yi1,xq,yo1,tmp1,tmp2,nx,yi_tex,iporder,yi_extent,inv_nx,nq, &stream[0], nghost);
+    gpuInterp3Dkernel(yi2,xq,yo2,tmp1,tmp2,nx,yi_tex,iporder,yi_extent,inv_nx,nq, &stream[1], nghost);
+    gpuInterp3Dkernel(yi3,xq,yo3,tmp1,tmp2,nx,yi_tex,iporder,yi_extent,inv_nx,nq, &stream[2], nghost);
 
     for (int i=0; i<3; i++) 
       cudaStreamSynchronize(stream[i]);
@@ -1243,11 +1261,19 @@ __global__ void normalizeQueryPointsKernel(ScalarType* xq1, ScalarType* xq2, Sca
 }
 
 
-void normalizeQueryPoints(ScalarType* xq1, ScalarType* xq2, ScalarType* xq3, ScalarType* all_query_points, int nq, IntType* isize, IntType* nx, int* procid, int nghost) {
+/********************************************************************
+ * @brief the query points (in [0,1)) in the grid coordinates of the
+ * local x-slab with nghost ghost planes: x*nx + nghost - istart
+ * (previously procid*isize instead of istart, which differ if the
+ * ranks do not divide nx[0] evenly: e.g., 30 planes on 4 ranks are
+ * 8, 8, 7, 7, and the last two ranks interpolated at points shifted
+ * by 2 planes)
+ *******************************************************************/
+void normalizeQueryPoints(ScalarType* xq1, ScalarType* xq2, ScalarType* xq3, ScalarType* all_query_points, int nq, IntType* isize, IntType* nx, IntType* istart, int nghost) {
     
-    const float3 offset = make_float3( static_cast<float>(nghost-procid[0]*isize[0]),
-                                       static_cast<float>(0*nghost-0*procid[1]*isize[1]),
-                                       static_cast<float>(0*nghost));
+    const float3 offset = make_float3( static_cast<float>(nghost-istart[0]),
+                                       0.f,
+                                       0.f);
     const float3 ng = make_float3( nx[0], nx[1], nx[2] );
 
     int threads = 256;
@@ -1276,25 +1302,29 @@ void copyQueryValues(ScalarType* dst, ScalarType* src, int* index, int len) {
     cudaDeviceSynchronize();
 }
 
+/********************************************************************
+ * @brief maps a coordinate (the domain is [0, 1), periodic) into
+ * (-h, 1): a coordinate outside is mapped into [0, 1); inf and nan
+ * give nan. Previously a loop added or subtracted 1, which does not
+ * end for |x| >= 2^24 (x - 1 rounds to x in single precision) or for
+ * inf: on several ranks, a trial step of the line search with such
+ * departure points (NIREP, beta 1e-4) hung the run
+ *******************************************************************/
+__device__ inline ScalarType wrapPeriodic(ScalarType x, ScalarType h) {
+    if (x <= -h || x >= 1) {
+        x -= floor(x);
+        if (x >= 1) x = 0;   // x - floor(x) rounds to 1 just below an integer
+    }
+    return x;
+}
+
 __global__ void enforcePeriodicityKernel(ScalarType* xq, ScalarType* yq, ScalarType* zq, int len, float3 dh) {
     int tid = threadIdx.x + blockIdx.x * blockDim.x;
 
-    ScalarType x, y, z;
     if (tid < len) {
-        x = xq[tid];
-        y = yq[tid];
-        z = zq[tid];
-        while (x <= -dh.x) { x += 1; }
-        while (y <= -dh.y) { y += 1; }
-        while (z <= -dh.z) { z += 1; }
-        
-        while (x >= 1) { x -= 1; }
-        while (y >= 1) { y -= 1; }
-        while (z >= 1) { z -= 1; }
-
-        xq[tid] = x;
-        yq[tid] = y;
-        zq[tid] = z;
+        xq[tid] = wrapPeriodic(xq[tid], dh.x);
+        yq[tid] = wrapPeriodic(yq[tid], dh.y);
+        zq[tid] = wrapPeriodic(zq[tid], dh.z);
     }
 }
 
@@ -1312,7 +1342,16 @@ void enforcePeriodicity(ScalarType* xq, ScalarType* yq, ScalarType* zq, ScalarTy
     cudaDeviceSynchronize();
 }
 
-__global__ void checkDomainKernel(short* which_proc, ScalarType* xq, ScalarType* yq, ScalarType* zq, int len, int procid, const int2 isize, int c_dim1, float3 iX0, float3 iX1, float3 dh) {
+/********************************************************************
+ * @brief the rank that interpolates each query point: this rank if
+ * the point is in its x-slab (or within one plane of it), else the
+ * rank whose x-slab has the plane of the point. The x-slabs are those
+ * of the FFT (mpicufft): the first n0 % c_dim0 ranks have one plane
+ * more (previously every slab was assumed to have ceil(n0/c_dim0)
+ * planes, which sent points to a wrong rank if the ranks do not
+ * divide n0 evenly)
+ *******************************************************************/
+__global__ void checkDomainKernel(short* which_proc, ScalarType* xq, ScalarType* yq, ScalarType* zq, int len, int procid, int n0, int c_dim0, int isize1, int c_dim1, float3 iX0, float3 iX1, float3 dh) {
     int tid = threadIdx.x + blockIdx.x * blockDim.x;
 
     ScalarType x,y,z;
@@ -1327,15 +1366,18 @@ __global__ void checkDomainKernel(short* which_proc, ScalarType* xq, ScalarType*
              iX0.z-dh.z <= z && z <= iX1.z+dh.z ) {
             which_proc[tid] = static_cast<short>(procid);
         } else {
-            dproc0=(int)(x/dh.x)/isize.x;
-            dproc1=(int)(y/dh.y)/isize.y;
-            proc=dproc0*c_dim1+dproc1; 
+            // the plane of x, in [0, n0) (x is in (-h, 1); x/h can round to n0)
+            const int i = min(max(static_cast<int>(x/dh.x), 0), n0 - 1);
+            const int q = n0/c_dim0, r = n0%c_dim0;
+            dproc0 = (i < r*(q + 1)) ? i/(q + 1) : r + (i - r*(q + 1))/q;
+            dproc1 = min(static_cast<int>(y/dh.y)/isize1, c_dim1 - 1);
+            proc=dproc0*c_dim1+dproc1;
             which_proc[tid] = static_cast<short>(proc);
         }
     }
 }
 
-void checkDomain(short* which_proc, ScalarType* xq, ScalarType* yq, ScalarType* zq, ScalarType* iX0, ScalarType* iX1, ScalarType* h, int len, int procid, int isize0, int isize1, int c_dim1) {
+void checkDomain(short* which_proc, ScalarType* xq, ScalarType* yq, ScalarType* zq, ScalarType* iX0, ScalarType* iX1, ScalarType* h, int len, int procid, int n0, int c_dim0, int isize1, int c_dim1) {
     
     int threads = 256;
     int blocks = (len+threads-1)/threads;
@@ -1344,7 +1386,6 @@ void checkDomain(short* which_proc, ScalarType* xq, ScalarType* yq, ScalarType* 
     //cudaMemcpyToSymbol(d_h, h, 3*sizeof(float), 0, cudaMemcpyHostToDevice);
     //cudaMemcpyToSymbol(d_iX0, iX0, 3*sizeof(float), 0, cudaMemcpyHostToDevice);
     //cudaMemcpyToSymbol(d_iX1, iX1, 3*sizeof(float), 0, cudaMemcpyHostToDevice);
-    const int2 isize = make_int2(isize0, isize1);
     
     float3 diX0, diX1, dh;
     diX0.x = iX0[0]; diX0.y = iX0[1]; diX0.z = iX0[2];
@@ -1352,7 +1393,7 @@ void checkDomain(short* which_proc, ScalarType* xq, ScalarType* yq, ScalarType* 
     dh.x = h[0]; dh.y = h[1]; dh.z = h[2];
 
 
-    checkDomainKernel<<<blocks, threads>>>(which_proc, xq, yq, zq, len, procid, isize, c_dim1, diX0, diX1, dh);
+    checkDomainKernel<<<blocks, threads>>>(which_proc, xq, yq, zq, len, procid, n0, c_dim0, isize1, c_dim1, diX0, diX1, dh);
     cudaDeviceSynchronize();
 }
 

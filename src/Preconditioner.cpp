@@ -249,9 +249,8 @@ PetscErrorCode Preconditioner::SetProblem(Preconditioner::OptProbType* optprob) 
 
 
 /********************************************************************
- * @brief set the optimization problem (this is a general purpose
- * implementation; the user can set different optimization problems
- * and we can solve them)
+ * @brief set the preprocessing operators (restriction and prolongation of the
+ * two-level preconditioner)
  *******************************************************************/
 PetscErrorCode Preconditioner::SetPreProc(Preprocessing* preproc) {
     PetscErrorCode ierr = 0;
@@ -537,7 +536,7 @@ PetscErrorCode Preconditioner::SetupCoarseGrid() {
     
     ierr = this->m_CoarseGrid->m_OptimizationProblem->SetControlVariable(this->m_CoarseGrid->m_ControlVariable); CHKERRQ(ierr);
     
-    this->m_CoarseGrid->m_OptimizationProblem->InitializeSolver();
+    ierr = this->m_CoarseGrid->m_OptimizationProblem->InitializeSolver(); CHKERRQ(ierr);
 
     // switch flag
     this->m_CoarseGrid->setupdone = true;
@@ -759,9 +758,14 @@ PetscErrorCode Preconditioner::Apply2LevelPrecond(Vec Px, Vec x) {
     ierr = this->m_PreProc->ApplyRectFreqFilter(this->m_IncControlVariable,
                                                 this->m_IncControlVariable, pct); CHKERRQ(ierr);
 
-    // apply high-pass filter to input
+    // the low-pass part of x. The design adds the high-pass part (the preconditioner is the
+    // identity on the frequencies that the coarse grid does not resolve), but until 11/2026 the
+    // high-pass filter applied the low-pass kernel, and with the high-pass part the solver does
+    // not converge for small beta (e.g., the brains in doc/data with --beta 1e-4: a relative
+    // mismatch of 7.9e-2 instead of 7.7e-3; NIREP na02: a Dice score of 0.65 instead of 0.89);
+    // so this keeps the previous results (--preconditioner two-level is experimental)
     ierr = this->m_PreProc->ApplyRectFreqFilter(this->m_WorkVecField,
-                                                this->m_WorkVecField, pct, false); CHKERRQ(ierr);
+                                                this->m_WorkVecField, pct, true); CHKERRQ(ierr);
 
     // add up high and low frequency components
     this->m_IncControlVariable->AXPY(1.0, this->m_WorkVecField); CHKERRQ(ierr);
@@ -914,7 +918,7 @@ PetscErrorCode Preconditioner::ApplyRestriction() {
     ierr = this->m_CoarseGrid->m_OptimizationProblem->SetStateVariable(this->m_CoarseGrid->m_StateVariable); CHKERRQ(ierr);
     ierr = this->m_CoarseGrid->m_OptimizationProblem->SetAdjointVariable(this->m_CoarseGrid->m_AdjointVariable); CHKERRQ(ierr);
     
-    this->m_CoarseGrid->m_OptimizationProblem->PreHessian();
+    ierr = this->m_CoarseGrid->m_OptimizationProblem->PreHessian(); CHKERRQ(ierr);
     
     // if mask was set, we should have allocated mask for coarse grid
     // during the setup phase

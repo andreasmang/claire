@@ -588,7 +588,8 @@ PetscErrorCode CLAIRE::SetStateVariable(Vec m) {
 }
 
 /********************************************************************
- * @brief set state variable from externally
+ * @brief get the state variable (the transported template image, all time
+ * steps)
  *******************************************************************/
 PetscErrorCode CLAIRE::GetStateVariable(Vec& m) {
     PetscErrorCode ierr = 0;
@@ -963,17 +964,7 @@ PetscErrorCode CLAIRE::EvaluateL2Gradient(Vec g) {
     // evaluate / apply gradient operator for regularization
     //ierr = this->m_Regularization->EvaluateGradient(this->m_WorkVecField1, this->m_VelocityField); CHKERRQ(ierr);
 
-    if (this->m_Opt->m_Diff.diffReg == FINITE &&
-        (this->m_Opt->m_RegNorm.type == H1 || this->m_Opt->m_RegNorm.type == H1SN)) {
-      ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
-      ierr = this->m_Regularization->SetDifferentiation(this->m_DifferentiationFD); CHKERRQ(ierr);
-    }
     ierr = this->m_Regularization->EvaluateGradient(this->m_WorkVecField1, this->m_VelocityField); CHKERRQ(ierr);
-    if (this->m_Opt->m_Diff.diffReg == FINITE &&
-        (this->m_Opt->m_RegNorm.type == H1 || this->m_Opt->m_RegNorm.type == H1SN)) {
-      ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
-      ierr = this->m_Regularization->SetDifferentiation(this->m_Differentiation); CHKERRQ(ierr);
-    }
 
     ierr = this->m_WorkVecField1->DebugInfo("reg grad", __LINE__, __FILE__); CHKERRQ(ierr);
     if (this->m_Opt->m_ReadWriteFlags.iterates) {
@@ -1302,7 +1293,7 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, bool first, bool twolev
               } else {
                 ierr = this->m_StateVariable->GetArrayRead(ptr, k, 0); CHKERRQ(ierr);
               }
-              if (this->m_Opt->m_Diff.diffPDE == FINITE) {
+              if (this->m_Opt->m_Diff.diffPDE != SPECTRAL) {  // finite, finite-gradient
                 ierr = this->m_DifferentiationFD->Gradient(vecM, ptr); CHKERRQ(ierr);
               } else {
                 ierr = this->m_Differentiation->Gradient(vecM, ptr); CHKERRQ(ierr);
@@ -1317,7 +1308,7 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, bool first, bool twolev
               } else {
                 ierr = this->m_StateVariable->GetArrayRead(ptr, k, 0); CHKERRQ(ierr);
               }
-              if (this->m_Opt->m_Diff.diffPDE == FINITE) {
+              if (this->m_Opt->m_Diff.diffPDE != SPECTRAL) {  // finite, finite-gradient
                 ierr = this->m_DifferentiationFD->Gradient(gradM[k], ptr); CHKERRQ(ierr);
               } else {
                 ierr = this->m_Differentiation->Gradient(gradM[k], ptr); CHKERRQ(ierr);
@@ -1718,17 +1709,7 @@ PetscErrorCode CLAIRE::HessMatVec(Vec Hvtilde, Vec vtilde) {
     // incremental control variable: \beta*\D{A}[\vect{\tilde{v}}]
     //ierr = this->m_Regularization->HessianMatVec(Hv, this->m_IncVelocityField); CHKERRQ(ierr);
 
-    /*if (this->m_Opt->m_Diff.diffReg == FINITE &&
-        (this->m_Opt->m_RegNorm.type == H1 || this->m_Opt->m_RegNorm.type == H1SN)) {
-      ierr = AllocateOnce(this->m_DifferentiationFD, this->m_Opt); CHKERRQ(ierr);
-      ierr = this->m_Regularization->SetDifferentiation(this->m_DifferentiationFD); CHKERRQ(ierr);
-    }*/
     ierr = this->m_Regularization->HessianMatVec(Hv, this->m_IncVelocityField); CHKERRQ(ierr);
-    /*if (this->m_Opt->m_Diff.diffReg == FINITE &&
-        (this->m_Opt->m_RegNorm.type == H1 || this->m_Opt->m_RegNorm.type == H1SN)) {
-      ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
-      ierr = this->m_Regularization->SetDifferentiation(this->m_Differentiation); CHKERRQ(ierr);
-    }*/
 
 
     // \D{H}\vect{\tilde{v}} = \beta*\D{A}[\vect{\tilde{v}}] + \D{K}[\vect{\tilde{b}}]

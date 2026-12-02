@@ -447,6 +447,19 @@ void OptionTable::NoEffect(const std::string& oldname, int nvalues, const std::s
     });
 }
 
+void OptionTable::Removed(const std::string& name, int nvalues, const std::string& note) {
+    if (name.size() < 3 || name.compare(0, 2, "--") != 0) {
+        throw std::logic_error("removed options start with two dashes: " + name);
+    }
+    this->CheckFree(name);
+    this->m_Legacy[name] = [nvalues, note](const LegacyReader& next) {
+        for (int i = 0; i < nvalues; ++i) next();
+        LegacyForm f;
+        f.note = note;
+        return f;
+    };
+}
+
 void OptionTable::Command(const CommandInfo& command) {
     for (const std::string& l : command.legacy) this->CheckFree(l);
     this->m_Commands.push_back(command);
@@ -668,11 +681,14 @@ void OptionTable::ParseList(const std::vector<std::string>& args, int depth, Sta
         auto legacy = this->m_Legacy.find(name);
         if (legacy != this->m_Legacy.end()) {
             const std::string oldname = name;
-            LegacyReader next = [&args, &i, oldname]() -> std::string {
+            bool pending = hasvalue;   // --name=value of a removed option: its first value
+            LegacyReader next = [&args, &i, &pending, &value, oldname]() -> std::string {
+                if (pending) { pending = false; return value; }
                 if (i + 1 >= args.size()) throw OptionError("option " + oldname + " needs a value");
                 return args[++i];
             };
             LegacyForm form = legacy->second(next);
+            if (pending) throw OptionError("option " + oldname + " does not take a value");
             this->NoteDeprecated({oldname, form.use.empty() ? Join(form.tokens, " ") : form.use, form.note});
             if (!form.tokens.empty()) {
                 this->ParseList(form.tokens, depth, status);

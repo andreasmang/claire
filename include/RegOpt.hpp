@@ -87,14 +87,15 @@ enum GlobalMethType{
     ARMIJOLS,    ///< armijo line search
     MTLS,        ///< more-thuente line search
     GPCGLS,      ///<
-    OWARMIJOLS,  ///<
     IPMLS,       ///<
 };
 
+/// differentiation of the first-order operators of the transport equations (--pde-differentiation);
+/// the regularization operators, their inverses and det(grad(y)) are always spectral
 enum DifferentiationType {
-    SPECTRAL,    ///< spectral differentiation
-    FINITE,      ///< finite difference differentiation
-    MIXED        ///< FD for 1st order, Spectral for higher order
+    SPECTRAL,        ///< spectral differentiation
+    FINITE,          ///< finite differences (the gradients and div(v))
+    FINITEGRADIENT   ///< finite differences for the gradients (of the images); div(v) spectral
 };
 
 
@@ -311,6 +312,8 @@ struct Domain {
 /* parameters for optimization */
 struct Optimization {
     int maxiter;                 ///< maximal number of (outer) iterations
+    bool maxiterset;             ///< the limit was set (--newton-max-iter, --presolve-max-iter, --preset):
+                                 ///< reaching it counts as converged; reaching the default limit does not
     int iterbound;               ///< maximal number of (outer) iterations; hard upper limit (in case algorithm diverges)
     int miniter;                 ///< minimal number of (outer) iterations (for parameter continuation)
     ScalarType tol[3];           ///< tolerances for optimization
@@ -458,7 +461,6 @@ struct FourierTransform {
 };
 
 struct DifferentiationScheme {
-    DifferentiationType diffReg;
     DifferentiationType diffPDE;
     bool fastLeray;
 };

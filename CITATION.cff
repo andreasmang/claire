@@ -21,8 +21,8 @@ authors:
     family-names: Schulte
 repository-code: "https://github.com/andreasmang/claire"
 url: "https://andreasmang.github.io/claire/"
-version: v0.09
-date-released: 2026-11-28
+version: v0.09a
+date-released: 2026-12-01
 preferred-citation:
   type: article
   authors:
