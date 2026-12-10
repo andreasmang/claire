@@ -255,6 +255,27 @@ static bool IsDirectory(const std::string& path) {
 }
 
 /********************************************************************
+ * @brief checks the folder of an output path or prefix (out/ for
+ * out/run1_ or out/image.nii.gz; the current folder for run1_): empty
+ * if it exists and is writable, else the error message. The programs
+ * do not create folders (a typo would create a folder silently), and
+ * check before they run (previously, a missing folder stopped claire
+ * when it wrote the results, after the solve)
+ *******************************************************************/
+std::string OutputFolderError(const std::string& path) {
+    if (path.empty()) return "";
+    const std::string::size_type sep = path.find_last_of('/');
+    const std::string folder = sep == std::string::npos ? "." : sep == 0 ? "/" : path.substr(0, sep);
+    if (!IsDirectory(folder)) {
+        return "the output folder '" + folder + "/' does not exist (create it first)";
+    }
+    if (access(folder.c_str(), W_OK) != 0) {
+        return "cannot write to the output folder '" + folder + "/'";
+    }
+    return "";
+}
+
+/********************************************************************
  * @brief shared command line options (OptionTable); each program
  * registers the groups it uses; the old names are accepted
  *******************************************************************/
@@ -800,12 +821,13 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
     auto preset = [this](SolveType type) {
         return [this, type]() { this->m_SolveType = type; this->m_OptPara.fastsolve = false; };
     };
-    t.Choice("--preset", "preset solver parameters (iterations and tolerances)", {
-        {"fast-aggressive",     "fast, H1-type regularization",   preset(FAST_AGG), {}},
-        {"fast-smooth",         "fast, H2-type regularization",   preset(FAST_SMOOTH), {}},
-        {"accurate-aggressive", "accurate, H1-type regularization", preset(ACC_AGG), {}},
-        {"accurate-smooth",     "accurate, H2-type regularization", preset(ACC_SMOOTH), {}},
-        {"fast",                "fast-aggressive or fast-smooth, from --regularization\n(inaccurate)",
+    t.Choice("--preset", "preset solver parameters (iterations and tolerances); options\n"
+             "given explicitly (e.g., --newton-rtol) take precedence", {
+        {"fast-aggressive",     "fast; H1-type regularization (the default norm)",   preset(FAST_AGG), {}},
+        {"fast-smooth",         "fast; h2-norm unless --regularization is given",   preset(FAST_SMOOTH), {}},
+        {"accurate-aggressive", "accurate; H1-type regularization (the default norm)", preset(ACC_AGG), {}},
+        {"accurate-smooth",     "accurate; h2-norm unless --regularization is given", preset(ACC_SMOOTH), {}},
+        {"fast",                "fast, for any norm (inaccurate)",
          [this]() { this->m_SolveType = NOTSET; this->m_OptPara.fastsolve = true; }, {}},
     }).Deprecated("-preset").Common();
     t.Legacy("-fastsolve", [](const OptionTable::LegacyReader&) {
@@ -1078,17 +1100,10 @@ PetscErrorCode RegOpt::ApplyClaireOptions(const OptionTable& table) {
         this->m_KrylovMethod.matvectype = IDENTITY;
     }
 
-    // presets
-    if (this->m_SolveType != NOTSET) {
-        ierr = this->SetPresetParameters(); CHKERRQ(ierr);
-    } else if (this->m_OptPara.fastsolve) {
-        if (this->m_RegNorm.type == H2SN || this->m_RegNorm.type == H2) {
-            this->m_SolveType = FAST_SMOOTH;
-        }
-        if (this->m_RegNorm.type == H1SN || this->m_RegNorm.type == H1) {
-            this->m_SolveType = FAST_AGG;
-        }
-        ierr = this->SetPresetParameters(); CHKERRQ(ierr);
+    // presets: iterations and tolerances; options given explicitly take precedence (see
+    // SetPresetParameters)
+    if (this->m_SolveType != NOTSET || this->m_OptPara.fastsolve) {
+        ierr = this->SetPresetParameters(table); CHKERRQ(ierr);
     }
 
     PrintPreconditionerWarnings(table, PreconditionerName(this->m_KrylovMethod.pctype,

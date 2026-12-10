@@ -15,7 +15,7 @@ These binaries can be found in the `bin` folder after CLAIRE has been built succ
 
 The binaries were renamed in 11/2026: `clairetools`, `test` and `benchmark` became `claire-tools`, `claire-test` and `claire-benchmark`. All programs use GNU-style options (e.g., `--grid-size 64`; `claire-tools`, `claire-test` and `claire-benchmark` take a command, e.g., `claire-tools transport-image`). The old option names still work and print a warning; [doc/README-OPTIONS.md](README-OPTIONS.md) lists the old and new names and the few options whose meaning changed. Exit codes: 0 success, 1 failure while running, 2 invalid command line, 3 the solver did not converge (`claire`).
 
-If you are trying to execute CLAIRE on a dedicated HPC system (multi-GPU / multi-CPU envoriment) take a look at the examples provided in the [Job Submission on Dedicated Systems](#hpc) section.
+If you are trying to execute CLAIRE on a dedicated HPC system (multi-GPU environment) take a look at the examples provided in the [Job Submission on Dedicated Systems](#hpc) section.
 
 ## Get Help <a name="clairehelp"></a>
 
@@ -43,22 +43,22 @@ In [runclaire01.sh](examples/runclaire01.sh) we execute CLAIRE for a synthetic t
 $BINDIR/claire --synthetic 0
 ```
 
-`$BINDIR` is the directory in which the binary is located. The option `--synthetic` allows one to select several smooth test problems. To change the problem size simply add the `--grid-size <n1xn2xn3>` option, where `<n$i$>` represents the problem size in each spatial direction (i.e., `--grid-size 128x128x128` executes CLAIRE with a problem size of `128x128x128`.) We recommend executing CLAIRE in parallel for larger problem sizes (see [example 2](#clairexmp2))
+`$BINDIR` is the directory in which the binary is located. The option `--synthetic` allows one to select several smooth test problems. To change the problem size simply add the `--grid-size <n1xn2xn3>` option, where `<n$i$>` represents the problem size in each spatial direction (i.e., `--grid-size 128x128x128` executes CLAIRE with a problem size of `128x128x128`.) For large problems, run CLAIRE on several GPUs (see [example 2](#clairexmp2)).
 
 ### Example 02: Synthetic Problem (Parallel Execution) <a name="clairexmp2"></a>
 
-In [runclaire02.sh](examples/runclaire02.sh) we execute CLAIRE for a synthetic test problem of size 128x128x128 in parallel. As an example, we use 20 MPI tasks. We use default settings for our solver:
+In [runclaire02.sh](examples/runclaire02.sh) we execute CLAIRE for a synthetic test problem of size 128x128x128 in parallel, with 2 MPI tasks. We use default settings for our solver:
 
 ```bash
-mpirun -n 20 $BINDIR/claire --synthetic 0 --grid-size 128
+mpirun -np 2 $BINDIR/claire --synthetic 0 --grid-size 128
 ```
 
-The options used with `claire` are explained in [example 1](#clairexmp1). The key difference is the instruction `mpirun -np 20` infront of the executable. This instructs your compute node to use 20 MPI tasks. CLAIRE will determine the processor layout for you. We recommend executing CLAIRE in parallel. If you use `mpiexec` replace `mpirun -np 20` with `mpiexec -n 20`.
+The options used with `claire` are explained in [example 1](#clairexmp1). The key difference is `mpirun -np 2` in front of the executable: it starts 2 MPI tasks, and CLAIRE distributes the grid among them. Start one MPI task per GPU (e.g., 2 on a node with two GPUs); more tasks than the grid allows stop with an error (each task needs at least 4 grid planes in the two distributed directions). If you use `mpiexec`, replace `mpirun -np 2` with `mpiexec -n 2`; on a cluster with Slurm, start the tasks with `srun` (see [Job Submission on Dedicated Systems](#hpc)). The scripts in [doc/examples](https://github.com/andreasmang/claire/tree/gpu/doc/examples) take the launcher from the variable `LAUNCH` (default: `mpirun -np 1`; example 2: `mpirun -np 2`), e.g., `LAUNCH="srun --overlap -n 1 --mpi=pmix" ./runclaire03.sh` in a Slurm job.
 
 
 ### Example 03: Real Data <a name="clairexmp3"></a>
 
-In [runclaire03.sh](examples/runclaire03.sh) we execute CLAIRE for real medical images (in NIfTI format) of size 128x150x128. We use 20 MPI tasks. The data can be found in the [docs/data](https://github.com/andreasmang/claire/tree/gpu/doc/data) subdirectory. We use default settings for our solver:
+In [runclaire03.sh](examples/runclaire03.sh) we execute CLAIRE for real medical images (in NIfTI format) of size 128x150x128. The data can be found in the [docs/data](https://github.com/andreasmang/claire/tree/gpu/doc/data) subdirectory. We use default settings for our solver:
 
 ```bash
 $BINDIR/claire --reference $datdir/brain01.nii.gz \
@@ -67,7 +67,7 @@ $BINDIR/claire --reference $datdir/brain01.nii.gz \
 
 **<span style="color:red">Important:</span>** The images have to be **affinely preregistered** (i.e., have the same grid size).
 
-`$datdir` points to the location where the data is located. The `--reference` option (short: `-r`) identifies the image to be used as a **reference image** (alas, *fixed* or *target* image) and the `--template` option (short: `-t`) identifies the image to be used as a **template image** (i.e., the image to be registered; alas *floating* or *moving* image). The line break (backslash `\`) is only added for readability.
+`$datdir` points to the location where the data is located. The `--reference` option (short: `-r`) identifies the image to be used as a **reference image** (also called *fixed* or *target* image) and the `--template` option (short: `-t`) identifies the image to be used as a **template image** (i.e., the image to be registered; also called *floating* or *moving* image). The line break (backslash `\`) is only added for readability.
 
 
 ### Example 04: Regularization Parameter Estimation <a name="clairexmp4"></a>
@@ -118,23 +118,23 @@ The `--save velocity` option tells CLAIRE to write out the velocity field (`--sa
 
 ### Example 01: Transporting Images <a name="toolsxmp1"></a>
 
-In [runtools01.sh](examples/runtools01.sh) we show how to transport an image (i.e., e.g., compute the deformed template image after a velocity has been computed using `claire`.)
+In [runtools01.sh](examples/runtools01.sh) we show how to transport an image, e.g., compute the deformed template image from a velocity computed with `claire` (the template image of examples 3 to 6 is `brain02.nii.gz`).
 
 ```bash
 $BINDIR/claire-tools transport-image \
                      --velocity-x1 velocity-field-x1.nii.gz \
                      --velocity-x2 velocity-field-x2.nii.gz \
                      --velocity-x3 velocity-field-x3.nii.gz \
-                     --input $datdir/brain01.nii.gz \
-                     --output-file brain01-transported.nii.gz
+                     --input $datdir/brain02.nii.gz \
+                     --output-file brain02-transported.nii.gz
 ```
 
-The input are the three components of the computed velocity (`--velocity-x$i$ velocity-field-x$i$.nii.gz`) and the image to be transported (`--input $datdir/brain01.nii.gz`; `$datdir` points to the folder the data is located in, i.e., [doc/data](https://github.com/andreasmang/claire/tree/gpu/doc/data)). The output is the transported brain image (`--output-file brain01-transported.nii.gz`). The user can add a path as prefix if desired. The command to tell `claire-tools` that we are interested in solving the forward problem (i.e., transporting/deforming an image) is the command `transport-image`. The line breaks (backslashes `\`) are only added for readability.
+The input are the three components of the computed velocity (`--velocity-x$i$ velocity-field-x$i$.nii.gz`) and the image to be transported (`--input $datdir/brain02.nii.gz`, the template image; `$datdir` points to the folder the data is located in, i.e., [doc/data](https://github.com/andreasmang/claire/tree/gpu/doc/data)). The output is the transported brain image (`--output-file brain02-transported.nii.gz`), the deformed template image. The user can add a path as prefix if desired. The command to tell `claire-tools` that we are interested in solving the forward problem (i.e., transporting/deforming an image) is the command `transport-image`. The line breaks (backslashes `\`) are only added for readability.
 
 
 ### Example 02: Computing Jacobians <a name="toolsxmp2"></a>
 
-In [runtools02.sh](examples/runtools02.sh) we show how to compute the determinant of the deformation gradient (alas Jacobian) from a velocity field that has been computed using `claire`.
+In [runtools02.sh](examples/runtools02.sh) we show how to compute the determinant of the deformation gradient (often called the Jacobian) from a velocity field that has been computed using `claire`.
 
 ```bash
 $BINDIR/claire-tools deformation-fields \
@@ -153,7 +153,7 @@ In [runtools03.sh](examples/runtools03.sh) we show how to convert data from `*.n
 $BINDIR/claire-tools convert --input $datdir/brain01.nii.gz --format netcdf
 ```
 
-The output file will be located in the same folder as the input file, with the same filename (for example, `$datdir/brain01.nii.gz` becomes `$datdir/brain01.nc`). Notice that you need to compile CLAIRE with nifti and pnetcdf enabled.
+The output file will be located in the same folder as the input file, with the same filename (for example, `$datdir/brain01.nii.gz` becomes `$datdir/brain01.nc`). This needs a build with PnetCDF (`make WITH_PNETCDF=yes`, not tested on GPUs); otherwise `claire-tools` stops with exit code 2.
 
 
 ## Job Submission on Dedicated Systems <a name="hpc"></a>
@@ -188,10 +188,12 @@ srun --overlap -n 1 --mpi=pmix $BINDIR/claire --synthetic 0 --grid-size 128
 
 Inside an interactive session, start MPI binaries as job steps (`srun --overlap ... --mpi=pmix`); starting them directly from the shell fails at MPI startup.
 
+A batch job (`sbatch`) that registers the example brain images on 2 GPUs is [doc/examples/claire-slurm.sbatch](examples/claire-slurm.sbatch); submit it from the top folder of CLAIRE (`sbatch doc/examples/claire-slurm.sbatch`). It works on other clusters with Slurm after you adapt the partition, the GPU type and the modules.
+
 
 ## Testing and Benchmarks <a name="testing"></a>
 
-We have implemented numerical tests for the main computational kernels available in CLAIRE to study the performance and accuracy of the mathematical operators that appear in the optimality system. For reproducability, we also posted the NIREP data at [https://github.com/andreasmang/nirep](https://github.com/andreasmang/nirep). We have used this data extensively in our [prior work](README-REFERENCES.md).
+We have implemented numerical tests for the main computational kernels available in CLAIRE to study the performance and accuracy of the mathematical operators that appear in the optimality system. For reproducibility, we also posted the NIREP data at [https://github.com/andreasmang/nirep](https://github.com/andreasmang/nirep). We have used this data extensively in our [prior work](README-REFERENCES.md).
 
 To build **binaries for testing** add `BUILD_TEST=yes` to the `make` command (or set it in the [makefile](https://github.com/andreasmang/claire/blob/gpu/makefile)):
 ```bash

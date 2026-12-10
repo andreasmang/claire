@@ -76,7 +76,9 @@ RegOpt::RegOpt() {
  *******************************************************************/
 RegOpt::RegOpt(int argc, char** argv) {
     this->Initialize();
-    this->ParseArguments(argc, argv);
+    // an error while applying the options (the PETSc error handler has printed it) stops the
+    // program with exit code 1; previously, claire ran on with the settings it had (exit code 0)
+    if (this->ParseArguments(argc, argv) != 0) throw OptionExit(kExitRuntimeError);
 }
 
 /********************************************************************
@@ -84,7 +86,7 @@ RegOpt::RegOpt(int argc, char** argv) {
  *******************************************************************/
 RegOpt::RegOpt(const std::vector<std::string>& args) {
     this->Initialize();
-    this->ParseArguments(args);
+    if (this->ParseArguments(args) != 0) throw OptionExit(kExitRuntimeError);
 }
 
 
@@ -453,6 +455,26 @@ PetscErrorCode RegOpt::InitializeFFT() {
         this->m_Domain.hx[i] = PETSC_PI*2.0/static_cast<ScalarType>(this->m_Domain.nx[i]);
     }
 
+    // the semi-Lagrangian interpolation needs iporder+1 grid planes on each task in the two
+    // distributed directions (dimensions 0 and 1, over m_CartGridDims[0] x m_CartGridDims[1]
+    // tasks). Checked before the FFT plans, which fail for tasks without grid planes (a CUDA
+    // error, exit code 1), and again with the sizes of the plans; every task stops with exit
+    // code 2 (previously only the tasks with too few planes stopped: a PETSc error, exit code 60)
+    iporder = this->m_PDESolver.iporder;
+    auto toosmall = [&](long n0, long n1) -> PetscErrorCode {
+        if (this->m_PDESolver.type != SL || (n0 >= iporder+1 && n1 >= iporder+1)) return 0;
+        int nranks = 1;
+        MPI_Comm_size(PETSC_COMM_WORLD, &nranks);
+        std::stringstream msg;
+        msg << "the grid " << this->m_Domain.nx[0] << "x" << this->m_Domain.nx[1] << "x" << this->m_Domain.nx[2]
+            << " is too small for " << nranks << (nranks == 1 ? " MPI task" : " MPI tasks") << ": a task gets "
+            << n0 << "x" << n1 << " grid planes in the two distributed directions and needs at least "
+            << iporder+1 << "x" << iporder+1 << " (interpolation)" << (nranks > 1 ? "; use fewer tasks" : "");
+        return CommandLineError(msg.str());
+    };
+    ierr = toosmall(static_cast<long>(this->m_Domain.nx[0]/std::max(this->m_CartGridDims[0], 1)),
+                    static_cast<long>(this->m_Domain.nx[1]/std::max(this->m_CartGridDims[1], 1))); CHKERRQ(ierr);
+
     fftsetuptime = -MPI_Wtime();
     ierr = Free(this->m_FFT.fft); CHKERRQ(ierr);
     ierr = AllocateOnce(this->m_FFT.fft, this, &this->m_FFT); CHKERRQ(ierr);
@@ -467,15 +489,13 @@ PetscErrorCode RegOpt::InitializeFFT() {
 
     this->m_FFT.fft->InitFFT();
 
-    iporder = this->m_PDESolver.iporder;
-    if (this->m_PDESolver.type == SL) {
-        if (this->m_Domain.isize[0] < iporder+1 || this->m_Domain.isize[1] < iporder+1) {
-            ss << "\n\x1b[31m local size smaller than padding size (isize=("
-               << this->m_Domain.isize[0] << "," << this->m_Domain.isize[1] << "," << this->m_Domain.isize[2]
-               << ") < 3) -> reduce number of mpi tasks\x1b[0m\n";
-            ierr = PetscPrintf(PETSC_COMM_WORLD, ss.str().c_str(), NULL); CHKERRQ(ierr);
-            PetscFunctionReturn(PETSC_ERR_ARG_SIZ);
-        }
+    // the same check with the sizes of the plans (the smallest over all tasks, so that every
+    // task stops)
+    {
+        long local[2] = {static_cast<long>(this->m_Domain.isize[0]), static_cast<long>(this->m_Domain.isize[1])};
+        long smallest[2] = {0, 0};
+        MPI_Allreduce(local, smallest, 2, MPI_LONG, MPI_MIN, PETSC_COMM_WORLD);
+        ierr = toosmall(smallest[0], smallest[1]); CHKERRQ(ierr);
     }
 
     if (this->m_Verbosity > 2) {
@@ -1048,6 +1068,11 @@ PetscErrorCode RegOpt::CheckArguments() {
     if (loggingenabled && this->m_FileNames.xfolder.empty()) {
         ierr = CommandLineError("--log needs an output folder (--output)"); CHKERRQ(ierr);
     }
+    // the output folder must exist before the solve (see OutputFolderError)
+    if (!this->m_FileNames.xfolder.empty()) {
+        const std::string msg = OutputFolderError(this->m_FileNames.xfolder);
+        if (!msg.empty()) {ierr = CommandLineError(msg + " (--output " + this->m_FileNames.xfolder + ")"); CHKERRQ(ierr);}
+    }
 
     if (this->m_PDESolver.rkorder != 2 && this->m_PDESolver.rkorder != 4) {
         ierr = CommandLineError("--rk-order must be 2 or 4, got " + std::to_string(this->m_PDESolver.rkorder)); CHKERRQ(ierr);
@@ -1093,82 +1118,41 @@ PetscErrorCode RegOpt::DoSetup(bool dispteaser) {
 
 
 /********************************************************************
- * @brief set preset parameters (maybe reduce number of krylov
- * iterations)
+ * @brief preset solver parameters (--preset): the numbers of iterations
+ * and the tolerances. Options given on the command line or in a config
+ * file take precedence. The H1-type ("aggressive") and H2-type ("smooth")
+ * presets have the same parameters; they differ only in the norm, which
+ * they set only without --regularization (smooth: h2-norm; aggressive:
+ * the default, an H1-type norm). --preset fast takes the fast parameters
+ * for any norm. Previously, the presets overwrote --regularization (e.g.,
+ * --preset fast turned h2-seminorm into h2-norm and failed for
+ * h3-seminorm), --newton-rtol and the numbers of iterations, and the
+ * smooth presets combined h2-norm with the penalty on div(v) of the
+ * default (a model --regularization does not offer)
  *******************************************************************/
-PetscErrorCode RegOpt::EnableFastSolve() {
+PetscErrorCode RegOpt::SetPresetParameters(const OptionTable& table) {
     PetscErrorCode ierr = 0;
 
     PetscFunctionBegin;
 
     this->Enter(__func__);
 
-    this->m_SolveType = FAST_SMOOTH;
-    ierr = this->SetPresetParameters(); CHKERRQ(ierr);
+    const bool fast = this->m_OptPara.fastsolve || this->m_SolveType == FAST_AGG
+                   || this->m_SolveType == FAST_SMOOTH;
+    const bool smooth = this->m_SolveType == FAST_SMOOTH || this->m_SolveType == ACC_SMOOTH;
 
-    this->Exit(__func__);
-
-    PetscFunctionReturn(ierr);
-}
-
-
-
-
-/********************************************************************
- * @brief set preset parameters / provide a crude estimate for users
- * either reduce the timeution or compute high-fidelity
- * results
- *******************************************************************/
-PetscErrorCode RegOpt::SetPresetParameters() {
-    PetscErrorCode ierr = 0;
-
-    PetscFunctionBegin;
-
-    this->Enter(__func__);
-
+    if (smooth && !table.Given("--regularization")) {
+        this->m_RegNorm.type = H2;
+        this->m_RegModel = COMPRESSIBLE;
+    }
+    if (!table.Given("--krylov-forcing")) this->m_KrylovMethod.fseqtype = QDFS;
+    if (!table.Given("--krylov-max-iter")) this->m_KrylovMethod.maxiter = fast ? 5 : 50;
+    if (!table.Given("--newton-max-iter")) this->m_OptPara.maxiter = fast ? 20 : 50;
+    if (!table.Given("--presolve-max-iter")) this->m_OptPara.presolvemaxit = fast ? 10 : 20;
+    if (!table.Given("--newton-rtol")) this->m_OptPara.tol[2] = fast ? 5E-2 : 1E-2;
+    if (!table.Given("--presolve-rtol")) this->m_OptPara.presolvetol[2] = fast ? 5E-1 : 1E-1;
     // the presets set the numbers of iterations: reaching them counts as converged
     this->m_OptPara.maxiterset = true;
-    if (this->m_SolveType == FAST_AGG) {
-        // use fast and aggressive method
-        this->m_RegNorm.type = H1SN;
-        this->m_KrylovMethod.fseqtype = QDFS;
-        this->m_KrylovMethod.maxiter = 5;
-        this->m_OptPara.maxiter = 20;
-        this->m_OptPara.presolvemaxit = 10;
-        this->m_OptPara.tol[2] = 5E-2;  // use 5E-2 if results are not acceptable reduce; 1E-1 and 2.5E-1
-        this->m_OptPara.presolvetol[2] = 5E-1;
-    } else if (this->m_SolveType == ACC_AGG) {
-        // use slow and aggressive method
-        this->m_RegNorm.type = H1SN;
-        this->m_KrylovMethod.fseqtype = QDFS;
-        this->m_KrylovMethod.maxiter = 50;
-        this->m_OptPara.maxiter = 50;
-        this->m_OptPara.presolvemaxit = 20;
-        this->m_OptPara.tol[2] = 1E-2;
-        this->m_OptPara.presolvetol[2] = 1E-1;
-    } else if (this->m_SolveType == FAST_SMOOTH) {
-        // use fast and smooth method
-        //this->m_RegNorm.type = H2SN;
-        this->m_RegNorm.type = H2;
-        this->m_KrylovMethod.fseqtype = QDFS;
-        this->m_KrylovMethod.maxiter = 5;
-        this->m_OptPara.maxiter = 20;
-        this->m_OptPara.presolvemaxit = 10;
-        this->m_OptPara.tol[2] = 5E-2;
-        this->m_OptPara.presolvetol[2] = 5E-1;
-    } else if (this->m_SolveType == ACC_SMOOTH) {
-        // use slow and smooth method
-        //this->m_RegNorm.type = H2SN;
-        this->m_RegNorm.type = H2;
-        this->m_KrylovMethod.fseqtype = QDFS;
-        this->m_KrylovMethod.maxiter = 50;
-        this->m_OptPara.maxiter = 50;
-        this->m_OptPara.presolvemaxit = 20;
-        this->m_OptPara.tol[2] = 1E-2;
-        this->m_OptPara.presolvetol[2] = 1E-1;
-    } else {
-        ierr = ThrowError("flag not defined"); CHKERRQ(ierr);
-    }
 
     this->Exit(__func__);
 

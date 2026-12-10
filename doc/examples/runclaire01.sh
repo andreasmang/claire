@@ -5,8 +5,12 @@
 # define directory for binary (relative path)
 bindir=../../bin
 
+# MPI launcher, one MPI task per GPU: mpirun, or srun in a Slurm job, e.g.
+# LAUNCH="srun --mpi=pmix -n 1" ./runclaire01.sh (interactive session: add --overlap)
+LAUNCH=${LAUNCH:-mpirun -np 1}
+
 # execute claire with default settings
-$bindir/claire --synthetic 0
+$LAUNCH $bindir/claire --synthetic 0
 
 
 #### commands explained

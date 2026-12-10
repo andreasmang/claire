@@ -654,7 +654,6 @@ class RegOpt {
         #endif
     }
 
-    PetscErrorCode EnableFastSolve();
     PetscErrorCode ResetDM(DMType type);
 
     RegModel m_RegModel {};              ///< flag for particular registration model
@@ -737,7 +736,7 @@ class RegOpt {
     // and throws OptionExit(0) if they were requested; throws OptionError for invalid input;
     // warns (stderr) about old option names
     PetscErrorCode ParseOptions(OptionTable&, const std::vector<std::string>& args, const std::string& program);
-    PetscErrorCode SetPresetParameters();
+    PetscErrorCode SetPresetParameters(const OptionTable&);
     PetscErrorCode WriteWorkLoadLog();
     PetscErrorCode WriteWorkLoadLogReadable();
     PetscErrorCode WriteWorkLoadLog(std::ostream&);
@@ -770,6 +769,8 @@ class RegOpt {
 // command line helpers, shared by the option classes of all binaries
 // prints msg (if not empty) and the valid values (if given), and exits with code 2
 PetscErrorCode CommandLineError(const std::string& msg, const std::string& valid = "");
+// the folder of an output path or prefix must exist and be writable: empty, or the error message
+std::string OutputFolderError(const std::string& path);
 // value of a numeric option; errors out (CommandLineError) if value is not a number
 double ArgReal(const char* option, const char* value);
 int ArgInt(const char* option, const char* value);

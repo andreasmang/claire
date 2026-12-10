@@ -106,6 +106,52 @@ run claire-nooutput 2 claire --synthetic 0 --save velocity
 contains claire-nooutput err "--save needs an output folder (--output)"
 run claire-conflict 2 claire --synthetic 0 --beta-search binary --beta-target 1e-3
 contains claire-conflict err "cannot be combined"
+# the output folder must exist (also the folder of a prefix); checked before the solve, and not
+# created (12/2026; previously a PETSc error when claire wrote the results, after the solve)
+run claire-nofolder 2 claire --synthetic 0 -o "$work/nofolder/" --save velocity
+contains claire-nofolder err "the output folder '$work/nofolder/' does not exist"
+run claire-nofolder-prefix 2 claire --synthetic 0 -o "$work/nofolder/run1_" --save velocity
+contains claire-nofolder-prefix err "the output folder '$work/nofolder/' does not exist"
+[[ ! -e $work/nofolder ]]
+check $? "claire-nofolder: claire created the output folder"
+# a grid too small for the interpolation on each task: every task stops, exit code 2 (12/2026;
+# previously a PETSc error with exit code 60 on the tasks with too few grid planes)
+run claire-smallgrid 2 claire --synthetic 0 --grid-size 2x2x16
+contains claire-smallgrid err "is too small for"
+# an input file that is not an image: exit code 2 (previously a PETSc error, exit code 1)
+echo "not an image" > "$work/notanimage.nii"
+run claire-notanimage 2 claire -r "$work/notanimage.nii" -t "$work/notanimage.nii"
+contains claire-notanimage err "could not read the image"
+
+# --preset sets the iterations and the tolerances; options given explicitly take precedence
+# (12/2026; previously the presets overwrote --regularization, --newton-rtol and the iteration
+# limits, and --preset fast failed with h3-seminorm, but ran on with exit code 0)
+# setting <name> <label>: the value after <label> in the settings that run <name> displays
+setting() {
+  sed 's/\x1b\[[0-9;]*m//g' "$logs/$1.out" |
+    awk -v l="$2" 'index($0, l) {s = substr($0, index($0, l) + length(l)); gsub(/^ +| +$/, "", s); print s; exit}'
+}
+run claire-preset-fast 0 claire --synthetic 0 --grid-size 16 --preset fast
+[[ $(setting claire-preset-fast "max newton iterations") == 20 && $(setting claire-preset-fast "max krylov iterations") == 5 ]]
+check $? "claire-preset-fast: iteration limits $(setting claire-preset-fast "max newton iterations"), $(setting claire-preset-fast "max krylov iterations"), expected 20, 5"
+run claire-preset-explicit 0 claire --synthetic 0 --grid-size 16 --preset fast --regularization h3-seminorm \
+    --newton-rtol 1e-3 --newton-max-iter 2 --krylov-max-iter 7
+[[ $(setting claire-preset-explicit "regularization model v") == "h3-seminorm (beta="* ]]
+check $? "claire-preset-explicit: regularization $(setting claire-preset-explicit "regularization model v"), expected h3-seminorm"
+near "$(setting claire-preset-explicit "||g(v)||/||g(v0)|| <= tol")" 1e-3 1e-9 "claire-preset-explicit: --newton-rtol"
+[[ $(setting claire-preset-explicit "max newton iterations") == 2 && $(setting claire-preset-explicit "max krylov iterations") == 7 ]]
+check $? "claire-preset-explicit: iteration limits $(setting claire-preset-explicit "max newton iterations"), $(setting claire-preset-explicit "max krylov iterations"), expected 2, 7"
+# without --regularization, the smooth presets select h2-norm (without the penalty on div(v))
+run claire-preset-smooth 0 claire --synthetic 0 --grid-size 16 --preset fast-smooth
+[[ $(setting claire-preset-smooth "regularization model v") == "h2-norm (beta="* ]] && ! grep -q "regularization model w" "$logs/claire-preset-smooth.out"
+check $? "claire-preset-smooth: regularization $(setting claire-preset-smooth "regularization model v"), expected h2-norm without a penalty on div(v)"
+# (2 Newton iterations: in single precision, h2-seminorm with the default beta stalls before the
+# tolerance 1e-2, at a relative gradient of 2.2e-2 on 16^3)
+run claire-preset-smooth-h2s 0 claire --synthetic 0 --grid-size 16 --preset accurate-smooth --regularization h2-seminorm \
+    --newton-max-iter 2
+[[ $(setting claire-preset-smooth-h2s "regularization model v") == "h2-seminorm (beta="* ]]
+check $? "claire-preset-smooth-h2s: regularization $(setting claire-preset-smooth-h2s "regularization model v"), expected h2-seminorm"
+near "$(setting claire-preset-smooth-h2s "||g(v)||/||g(v0)|| <= tol")" 1e-2 1e-9 "claire-preset-smooth-h2s: tolerance of the preset"
 
 # a registration with the new names, and the same one with the old names; -o with an
 # existing folder writes into it
@@ -496,6 +542,16 @@ run tools-transport-old 0 claire-tools "${velold[@]}" -ifile "$image" -xfile "$w
     -deformimage
 same "$work/tools/transported.nii.gz" "$work/tools-old/transported.nii.gz"
 
+# the folder of the output file must exist (12/2026); images of different sizes stop before the
+# solve with exit code 2 (previously a PETSc error, exit code 1)
+run tools-nofolder-file 2 claire-tools transport-image --input "$image" "${vel[@]}" --output-file "$work/nofolder/t.nii.gz"
+contains tools-nofolder-file err "the output folder '$work/nofolder/' does not exist"
+mkdir -p "$work/coarse"
+run tools-coarse 0 claire-tools resample --input "$image" --grid-scale 0.5 -o "$work/coarse"
+written "$work/coarse/resampled_template-image.nii.gz"
+run claire-gridmismatch 2 claire -r "$image" -t "$work/coarse/resampled_template-image.nii.gz"
+contains claire-gridmismatch err "the input images have different grid sizes"
+
 # smoothing into an output folder (used to write to a doubled path)
 run tools-smooth 0 claire-tools smooth --input "$image" --sigma 1 -o "$work/tools"
 written "$work/tools/template-image_smooth.nii.gz"
@@ -540,9 +596,10 @@ run tools-residual 0 claire-tools residual --reference "$work/tools/transported.
 written "$work/tools/residual.nii.gz"
 run tools-error 0 claire-tools error --reference "$work/tools/transported.nii.gz" --template "$image"
 
-# a file that cannot be written is an error (the NIfTI library only prints a message)
-run tools-nofolder 1 claire-tools synthetic-velocity --grid-size 32 -o "$work/missing/"
-contains tools-nofolder err "cannot write"
+# a missing output folder is an error before the command runs (12/2026; previously exit code 1
+# when the file was written: the NIfTI library only prints a message)
+run tools-nofolder 2 claire-tools synthetic-velocity --grid-size 32 -o "$work/missing/"
+contains tools-nofolder err "the output folder '$work/missing/' does not exist"
 
 # without PnetCDF, --format netcdf is a usage error
 run tools-version 0 claire-tools --version

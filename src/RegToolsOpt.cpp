@@ -71,7 +71,8 @@ RegToolsOpt::RegToolsOpt() {
  *******************************************************************/
 RegToolsOpt::RegToolsOpt(int argc, char** argv) {
     this->Initialize();
-    this->ParseArguments(argc,argv);
+    // an error while applying the options (printed by the PETSc error handler): exit code 1
+    if (this->ParseArguments(argc, argv) != 0) throw OptionExit(kExitRuntimeError);
 }
 
 
@@ -667,6 +668,17 @@ PetscErrorCode RegToolsOpt::CheckArguments() {
         ierr = CommandLineError("--format netcdf needs a build with PnetCDF (WITH_PNETCDF=yes)"); CHKERRQ(ierr);
     }
 #endif
+
+    // the folders of the outputs must exist before the command runs (see OutputFolderError); the
+    // output file is written in the output folder (ReadWriteReg::Write puts it in front)
+    if (!this->m_FileNames.xfolder.empty()) {
+        const std::string msg = OutputFolderError(this->m_FileNames.xfolder);
+        if (!msg.empty()) {ierr = CommandLineError(msg + " (--output " + this->m_FileNames.xfolder + ")"); CHKERRQ(ierr);}
+    }
+    if (!this->m_FileNames.xsc.empty()) {
+        const std::string msg = OutputFolderError(this->m_FileNames.xfolder + this->m_FileNames.xsc);
+        if (!msg.empty()) {ierr = CommandLineError(msg + " (output file " + this->m_FileNames.xfolder + this->m_FileNames.xsc + ")"); CHKERRQ(ierr);}
+    }
 
     PetscFunctionReturn(0);
 }

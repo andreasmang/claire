@@ -10,15 +10,19 @@ set -x
 # define directory for binary (relative path)
 bindir=../../bin
 
+# MPI launcher, one MPI task per GPU: mpirun, or srun in a Slurm job, e.g.
+# LAUNCH="srun --mpi=pmix -n 1" ./runclaire06.sh (interactive session: add --overlap)
+LAUNCH=${LAUNCH:-mpirun -np 1}
+
 # define directory for data (relative path)
 datdir=../data
 
 # execute claire with default settings in parallel
-mpirun -np 20 $bindir/claire --reference $datdir/brain01.nii.gz --template $datdir/brain02.nii.gz --beta-target 7.750000e-04 -o ./ --save velocity
+$LAUNCH $bindir/claire --reference $datdir/brain01.nii.gz --template $datdir/brain02.nii.gz --beta-target 7.750000e-04 -o ./ --save velocity
 
 
 #### commands explained
-# > mpirun -np 20   --- execute with 20 MPI tasks 
+# > $LAUNCH   --- MPI launcher (default: mpirun -np 1)
 # > $bindir/claire  --- name of the binary 
 # > --reference <file> --- reference image (fixed image)
 # > --template <file> --- template image (image to be registered) 

@@ -77,7 +77,7 @@ CLAIRE computes a smooth, invertible deformation that maps a template image onto
     ```bash
     git clone https://github.com/andreasmang/claire.git
     cd claire
-    cd deps && make GPU_VERSION=80 && source env_source.sh && cd ..   # PETSc, NIfTI (20 to 40 minutes)
+    cd deps && make GPU_VERSION=80 && source env_source.sh && cd ..   # PETSc, NIfTI (10 to 40 minutes)
     make -j 8 GPU_VERSION=80                                          # bin/claire, bin/claire-tools
     ```
 
@@ -100,7 +100,7 @@ CLAIRE computes a smooth, invertible deformation that maps a template image onto
                  --velocity-x3 results/velocity-field-x3.nii.gz
     ```
 
-    `results/` then contains the velocity, the deformed template image, det(grad(y)) (`det-deformation-grad.nii.gz`) and a summary of the registration. More in [Running CLAIRE](README-RUNME.md).
+    `results/` then contains the velocity, the deformed template image and det(grad(y)) (`det-deformation-grad.nii.gz`); the output folder must exist. More in [Running CLAIRE](README-RUNME.md).
 
 === "Slurm cluster"
 
@@ -111,7 +111,7 @@ CLAIRE computes a smooth, invertible deformation that maps a template image onto
     srun --overlap -n 1 --mpi=pmix ./bin/claire --synthetic 0 --grid-size 128
     ```
 
-    Started directly from the shell of an interactive session, Open MPI fails at startup. More in the [installation guide](README-INSTALL.md#execclaire).
+    Started directly from the shell of an interactive session, Open MPI fails at startup. More in the [installation guide](README-INSTALL.md#execclaire); a batch job for several GPUs: [doc/examples/claire-slurm.sbatch](examples/claire-slurm.sbatch).
 
 !!! info "New command line (11/2026)"
 

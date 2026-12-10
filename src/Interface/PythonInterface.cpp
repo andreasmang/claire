@@ -96,7 +96,9 @@ void claire::setParameters(const std::vector<std::string>& args) {
   // invalid options raise a Python exception (ValueError; see pyclaire.i); --help and
   // --version print and return
   try {
-    regopt->SetParameter(args);
+    if (regopt->SetParameter(args) != 0) {
+      throw std::runtime_error("setParameters: the options could not be applied (see the error above)");
+    }
   } catch (const reg::OptionExit&) {
     return;
   } catch (const reg::OptionError& e) {

@@ -1,14 +1,8 @@
 #!/bin/bash
 
-# In this script we showcase how to run CLAIRE in parallel
-# with the default settings. We execute CLAIRE with 20 MPI
-# tasks (the number of MPI tasks be less or equql to the
-# number of cores on your system). It is recommended to
-# execute CLAIRE in parallel. If MPI is not available on
-# your system, remove the "mpirun -np 20" command. We
-# recommend to execute CLAIRE on multi-core systems to
-# significnatly reduce the runtime. The datasets are
-# two brain images of size 128x150x128.
+# In this script we run CLAIRE on two brain images of size
+# 128x150x128 with the default settings. For several GPUs, start
+# one MPI task per GPU (e.g., LAUNCH="mpirun -np 2").
 
 
 
@@ -16,15 +10,19 @@
 # define directory for binary (relative path)
 bindir=../../bin
 
+# MPI launcher, one MPI task per GPU: mpirun, or srun in a Slurm job, e.g.
+# LAUNCH="srun --mpi=pmix -n 1" ./runclaire03.sh (interactive session: add --overlap)
+LAUNCH=${LAUNCH:-mpirun -np 1}
+
 # define directory for data (relative path)
 datdir=../data
 
 # execute claire with default settings
-mpirun -np 20 $bindir/claire --reference $datdir/brain01.nii.gz --template $datdir/brain02.nii.gz
+$LAUNCH $bindir/claire --reference $datdir/brain01.nii.gz --template $datdir/brain02.nii.gz
 
 
 #### commands explained
-# > mpirun -np 20  --- execute with 20 MPI tasks 
+# > $LAUNCH  --- MPI launcher (default: mpirun -np 1)
 # > $bindir/claire --- name of the binary 
 # > --reference <file> --- reference image (fixed image)
 # > --template <file> --- template image (image to be registered) 

@@ -46,7 +46,8 @@ BenchmarkOpt::BenchmarkOpt() {
  *******************************************************************/
 BenchmarkOpt::BenchmarkOpt(int argc, char** argv) {
     this->Initialize();
-    this->ParseArguments(argc,argv);
+    // an error while applying the options (printed by the PETSc error handler): exit code 1
+    if (this->ParseArguments(argc, argv) != 0) throw OptionExit(kExitRuntimeError);
 }
 
 

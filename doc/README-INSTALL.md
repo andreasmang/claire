@@ -279,7 +279,7 @@ ibrun ./claire --help
 ibrun ./claire --synthetic 0 --grid-size 128
 ```
 
-A job submission file for TACC's Longhorn system (for multi-GPU exection) can be found in [doc/examples/longhorn_mgpu.slurm](examples/longhorn_mgpu.slurm).
+A job submission file for TACC's Longhorn system (for multi-GPU execution) can be found in [doc/examples/longhorn_mgpu.slurm](examples/longhorn_mgpu.slurm).
 
 
 ### Tufts University HPC Cluster (11/2026)
@@ -292,7 +292,7 @@ module load gcc/12.4.0 openmpi/4.1.8-cuda cmake/3.31.6
 ```
 Do not use `gcc/15.1.0`: CUDA 12.9 does not support it as host compiler.
 
-Compilation of CLAIRE and its dependencies (in an interactive session on a GPU node; the dependency build takes 20 to 40 minutes):
+Compilation of CLAIRE and its dependencies (in an interactive session on a GPU node; the dependency build takes 10 to 40 minutes; 7 minutes on an A100 node with 8 cores in 12/2026):
 ```bash
 srun -p preempt --qos=preempt -n 8 --mem=32g --gres=gpu:a100:1 -t 6:00:00 --pty bash
 module load gcc/12.4.0 openmpi/4.1.8-cuda cmake/3.31.6
@@ -328,6 +328,7 @@ GPU types on the cluster and the matching `GPU_VERSION` (build the dependencies 
 * Compiling PETSc with CUDA support on nodes without GPUs fails unless `GPU_VERSION` is set, because PETSc's configure otherwise detects the GPU
 * PETSc's configure stops with `Unable to find cuda in default locations` or `--with-cuda-dir=... did not work`: the dependency makefile handles both (see [Step 1](#dependencies)). If you build PETSc yourself with CUDA 12.9 or newer, pass `--with-cuda-include='[$CUDA_HOME/include/nvtx3,$CUDA_HOME/include]'` and an explicit `--with-cuda-lib` list without `-lnvToolsExt` (see [deps/makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile)), and add `-Wno-deprecated-gpu-targets` to the CUDA compiler (`--with-cudac`); otherwise newer `nvcc` versions print a warning that makes PETSc's configure checks fail
 * `srun: error: PMK_KVS_Barrier duplicate request from task 0` when you start CLAIRE in an interactive Slurm session: start the binary with `srun --overlap -n 1 --mpi=pmix` (see [Executing CLAIRE](#execclaire))
+* `OPAL ERROR: Unreachable in file ext3x_client.c` and "The application appears to have been direct launched using "srun", but OMPI was not built with SLURM's PMI support" when you start a binary without a launcher in a Slurm job (`sbatch`): start it with `srun --mpi=pmix` (in an interactive session `srun --overlap -n 1 --mpi=pmix`) or `mpirun`; see [doc/examples/claire-slurm.sbatch](examples/claire-slurm.sbatch)
 * `error while loading shared libraries: libpetsc.so...` when you run a binary: source `deps/env_source.sh` and load the modules you built with
 * the PETSc download address `ftp.mcs.anl.gov` does not have all releases; the dependency makefile downloads from `web.cels.anl.gov`
 * PNETCDF is currently not tested for GPUs

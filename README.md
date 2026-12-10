@@ -28,11 +28,11 @@ You need an NVIDIA GPU with CUDA, an MPI library with C/C++ compilers (e.g., Ope
 ```bash
 git clone https://github.com/andreasmang/claire.git
 cd claire
-cd deps && make GPU_VERSION=80 && source env_source.sh && cd ..   # PETSc, NIfTI (20 to 40 minutes)
+cd deps && make GPU_VERSION=80 && source env_source.sh && cd ..   # PETSc, NIfTI (10 to 40 minutes)
 make -j 8 GPU_VERSION=80                                          # bin/claire, bin/claire-tools
 ```
 
-`GPU_VERSION` is the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S and 90 for H100. Run `source deps/env_source.sh` in every new shell. On clusters with Slurm, build and run on a GPU node and start the programs with `srun` (see the [installation guide](doc/README-INSTALL.md)).
+`GPU_VERSION` is the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S and 90 for H100. Run `source deps/env_source.sh` in every new shell. On clusters with Slurm, build and run on a GPU node and start the programs with `srun` (see the [installation guide](doc/README-INSTALL.md); a batch job for several GPUs: [doc/examples/claire-slurm.sbatch](doc/examples/claire-slurm.sbatch)).
 
 Register a synthetic problem, then two brain images (in [doc/data](doc/data)), and compute the determinant of the deformation gradient from the computed velocity:
 
@@ -49,7 +49,7 @@ mkdir -p results
              --velocity-x3 results/velocity-field-x3.nii.gz
 ```
 
-`results/` then contains the velocity (`velocity-field-x1.nii.gz`, ...), the deformed template image (`deformed-template-image.nii.gz`), det(grad(y)) (`det-deformation-grad.nii.gz`) and a summary of the registration (`registration_results_metrics.csv`). More examples are in [doc/README-RUNME.md](doc/README-RUNME.md) and [doc/examples](doc/examples).
+`results/` then contains the velocity (`velocity-field-x1.nii.gz`, ...), the deformed template image (`deformed-template-image.nii.gz`) and det(grad(y)) (`det-deformation-grad.nii.gz`); with `--verbosity 2`, `claire` also writes a summary of the registration (`registration_results_metrics.csv`). The output folder must exist (`claire` and `claire-tools` do not create it). More examples are in [doc/README-RUNME.md](doc/README-RUNME.md) and [doc/examples](doc/examples).
 
 ## The programs
 

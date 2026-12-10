@@ -838,9 +838,9 @@ PetscErrorCode ReadWriteReg::ReadNII(Vec* x) {
 
     // read header file
     image = nifti_image_read(this->m_FileName.c_str(), false);
-    ss << "could not read image " + file;
-    ierr = Assert(image != NULL, ss.str()); CHKERRQ(ierr);
-    ss.clear(); ss.str(std::string());
+    if (image == NULL) {
+        ierr = CommandLineError("could not read the image " + this->m_FileName + " (not a NIfTI file?)"); CHKERRQ(ierr);
+    }
 
     // get number of grid points
 //    nx[0] = static_cast<IntType>(image->nx);
@@ -898,12 +898,13 @@ PetscErrorCode ReadWriteReg::ReadNII(Vec* x) {
             ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
             ss.clear(); ss.str(std::string());
         }
-    } else {
-        ss << "grid size of input images varies: perform affine registration first";
-        for (int i = 0; i < 3; ++i) {
-            ierr = Assert(this->m_nx[i] == nx[i], ss.str()); CHKERRQ(ierr);
-        }
-        ss.clear(); ss.str(std::string());
+    } else if (this->m_nx[0] != nx[0] || this->m_nx[1] != nx[1] || this->m_nx[2] != nx[2]) {
+        // an error in the input: a message and exit code 2 before the solve (previously a PETSc
+        // error with exit code 1); the sizes in the order of the file (nx, ny, nz)
+        ss << "the input images have different grid sizes (" << file << ": " << nx[2] << "x" << nx[1] << "x"
+           << nx[0] << ", before: " << this->m_nx[2] << "x" << this->m_nx[1] << "x" << this->m_nx[0]
+           << "); register them affinely to the same grid first";
+        ierr = CommandLineError(ss.str()); CHKERRQ(ierr);
     }
 
     // pass number of grid points to options
