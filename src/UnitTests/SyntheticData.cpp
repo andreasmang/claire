@@ -345,7 +345,7 @@ PetscErrorCode ComputeGradSpectral(ScalarType w, VecField *v, VecField *dv, reg:
     PetscErrorCode ierr = 0;
     ScalarType *pv[3];
     ScalarType *pdv[3];
-    ScalarType hx[3], x1, x2, x3;
+    ScalarType hx[3], x3;
     IntType i;
     PetscFunctionBegin;
     
@@ -372,8 +372,6 @@ PetscErrorCode ComputeGradSpectral(ScalarType w, VecField *v, VecField *dv, reg:
         for (IntType i2 = 0; i2 < opt->m_Domain.isize[1]; ++i2) {  // x2
             for (IntType i3 = 0; i3 < opt->m_Domain.isize[2]; ++i3) {  // x3
                 // compute coordinates (nodal grid)
-                x1 = hx[0]*static_cast<ScalarType>(i1 + opt->m_Domain.istart[0]) - M_PI;
-                x2 = hx[1]*static_cast<ScalarType>(i2 + opt->m_Domain.istart[1]) - M_PI;
                 x3 = hx[2]*static_cast<ScalarType>(i3 + opt->m_Domain.istart[2]) - M_PI;
 
                 // compute linear / flat index

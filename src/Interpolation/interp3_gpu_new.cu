@@ -1101,10 +1101,6 @@ void gpuInterp3Dkernel(
     int threads = 256;
     int blocks = (nq+255)/threads;
      
-     const float3 dim = make_float3(  static_cast<float>(nx[2]),
-                                         static_cast<float>(nx[1]), 
-                                         static_cast<float>(nx[0]));
-     
     // launch the interpolation kernel
     if (nprocs == 1 ) {
       switch (iporder) {

@@ -245,6 +245,9 @@ PetscErrorCode CLAIREInterface::SetReadWrite(ReadWriteReg* readwrite) {
     if (this->m_PreProc) {
         ierr = this->m_PreProc->SetReadWrite(this->m_ReadWrite); CHKERRQ(ierr);
     }
+    // the normalization of the images set before (outputs in the units of the inputs)
+    ierr = this->m_ReadWrite->SetNormalizationR(this->m_ShiftR, this->m_ScaleR); CHKERRQ(ierr);
+    ierr = this->m_ReadWrite->SetNormalizationT(this->m_ShiftT, this->m_ScaleT); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
 }
@@ -270,7 +273,13 @@ PetscErrorCode CLAIREInterface::SetReferenceImage(Vec mR) {
         if (this->m_Opt->m_Verbosity > 2) {
           ierr = DbgMsg2("normalize mR"); CHKERRQ(ierr);
         }
-        ierr = Normalize(mR, nc); CHKERRQ(ierr);
+        ierr = Normalize(mR, nc, &this->m_ShiftR, &this->m_ScaleR); CHKERRQ(ierr);
+    } else {
+        this->m_ShiftR.clear(); this->m_ScaleR.clear();
+    }
+    // the outputs (WriteR, WriteT) in the units of the input
+    if (this->m_ReadWrite != NULL) {
+        ierr = this->m_ReadWrite->SetNormalizationR(this->m_ShiftR, this->m_ScaleR); CHKERRQ(ierr);
     }
 
 //    ierr = ShowValues(mR, nc); CHKERRQ(ierr);
@@ -318,7 +327,13 @@ PetscErrorCode CLAIREInterface::SetTemplateImage(Vec mT) {
         if (this->m_Opt->m_Verbosity > 2) {
           ierr = DbgMsg2("normalize mT"); CHKERRQ(ierr);
         }
-        ierr = Normalize(mT, nc); CHKERRQ(ierr);
+        ierr = Normalize(mT, nc, &this->m_ShiftT, &this->m_ScaleT); CHKERRQ(ierr);
+    } else {
+        this->m_ShiftT.clear(); this->m_ScaleT.clear();
+    }
+    // the outputs (WriteR, WriteT) in the units of the input
+    if (this->m_ReadWrite != NULL) {
+        ierr = this->m_ReadWrite->SetNormalizationT(this->m_ShiftT, this->m_ScaleT); CHKERRQ(ierr);
     }
 
 //    ierr = ShowValues(mT, nc); CHKERRQ(ierr);

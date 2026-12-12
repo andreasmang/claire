@@ -766,7 +766,6 @@ PetscErrorCode CLAIREBase::ComputeInitialGuess() {
  *******************************************************************/
 PetscErrorCode CLAIREBase::IsVelocityZero() {
     PetscErrorCode ierr = 0;
-    ScalarType normv1 = 0.0, normv2 = 0.0, normv3 = 0.0;
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);

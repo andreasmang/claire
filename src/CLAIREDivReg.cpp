@@ -208,6 +208,35 @@ PetscErrorCode CLAIREDivReg::EvaluteRegularizationDIV(ScalarType* Rw) {
 }
 
 /********************************************************************
+ * @brief the direction of the derivative checks (OptimizationProblem):
+ * projected onto divergence-free fields, w = P w with the Leray
+ * projection P = I - grad lap^{-1} div. The gradient and the Hessian of
+ * this model are those of the objective premultiplied by Q (see
+ * ApplyProjection); Q is symmetric and the identity for divergence-free
+ * fields, so that w'(Q g) = w'g and w'(Q H) w = w'Hw for such w: along
+ * them, the checks compare with the objective. Along g itself, the finite
+ * difference over w'g was g'Qg/||Qg||^2 >= 1 (1.07 on 32^3 and 1.31 on
+ * 64^3 grids: Q damps the fine scales of the part with div != 0), which
+ * failed the gradient check on 64^3 grids since v0.09
+ *******************************************************************/
+PetscErrorCode CLAIREDivReg::DerivativeCheckDirection(Vec w) {
+    PetscErrorCode ierr = 0;
+    VecField* p = nullptr;
+    PetscFunctionBegin;
+    ierr = AllocateOnce<DifferentiationSM>(this->m_Differentiation, this->m_Opt); CHKERRQ(ierr);
+    ierr = AllocateOnce(p, this->m_Opt); CHKERRQ(ierr);
+    ierr = p->SetComponents(w); CHKERRQ(ierr);
+    // the operator of ApplyProjection with M = 1 (beta_v = 0, beta_w = 1): the Leray projection
+    ierr = this->m_Differentiation->LerayOperator(p, p, 0.0, 1.0); CHKERRQ(ierr);
+    ierr = p->GetComponents(w); CHKERRQ(ierr);
+    ierr = Free(p); CHKERRQ(ierr);
+    PetscFunctionReturn(ierr);
+}
+
+
+
+
+/********************************************************************
  * @brief apply projection to map \tilde{v} onto the manifold
  * of divergence free velocity fields
  * Applied to the body force of the gradient and of the Hessian matvec:

@@ -40,7 +40,7 @@ namespace reg {
 
 
 
-enum DataType {CHAR, UCHAR, SHORT, USHORT, INT, UINT, FLOAT, DOUBLE, UNDEF};
+enum DataType {CHAR, UCHAR, SHORT, USHORT, INT, UINT, LONGLONG, ULONGLONG, FLOAT, DOUBLE, UNDEF};
 
 struct ImageType {
 #ifdef REG_HAS_NIFTI
@@ -48,8 +48,10 @@ struct ImageType {
 #endif
     DataType datatype;
 
-    ScalarType minval;
-    ScalarType maxval;
+    // the normalization of the image in the solver (Normalize: x -> (x - shift[k])/scale[k] for
+    // each component k); empty if it was not normalized (e.g., --no-rescaling, claire-tools)
+    std::vector<ScalarType> shift;
+    std::vector<ScalarType> scale;
     IntType nx[3];
     bool read;
     bool write;
@@ -81,6 +83,11 @@ class ReadWriteReg {
 
     /*! write template image */
     PetscErrorCode WriteT(Vec, std::string, bool multicomponent = false);
+
+    /*! the normalization of the reference (template) image (see Normalize); WriteR (WriteT)
+     *  write the images in the units of the input: x*scale[k] + shift[k] */
+    PetscErrorCode SetNormalizationR(const std::vector<ScalarType>& shift, const std::vector<ScalarType>& scale);
+    PetscErrorCode SetNormalizationT(const std::vector<ScalarType>& shift, const std::vector<ScalarType>& scale);
 
     PetscErrorCode Write(Vec, std::string, bool multicomponent = false);
     PetscErrorCode Write(VecField*, std::string);

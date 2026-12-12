@@ -22,7 +22,11 @@
 
 
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <fstream>
+#include <limits>
 
 #include "ReadWriteReg.hpp"
 
@@ -30,6 +34,100 @@
 
 
 namespace reg {
+
+#ifdef REG_HAS_NIFTI
+/********************************************************************
+ * @brief the NIfTI data types that CLAIRE reads and writes: integer
+ * and real numbers, one per voxel (not complex or RGB data)
+ *******************************************************************/
+static bool IsSupportedNiftiType(int datatype) {
+    switch (datatype) {
+        case NIFTI_TYPE_UINT8: case NIFTI_TYPE_INT8: case NIFTI_TYPE_UINT16: case NIFTI_TYPE_INT16:
+        case NIFTI_TYPE_UINT32: case NIFTI_TYPE_INT32: case NIFTI_TYPE_UINT64: case NIFTI_TYPE_INT64:
+        case NIFTI_TYPE_FLOAT32: case NIFTI_TYPE_FLOAT64:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/********************************************************************
+ * @brief converts a value to the data type of an image. Integer types:
+ * rounded and clamped to the range of the type. Previously a cast, which
+ * truncates, and for values out of range (e.g., an overshoot of the
+ * interpolation below 0 in a uint8 image) is undefined behavior: such
+ * values wrapped around (-1 became 255)
+ *******************************************************************/
+template <typename T> static inline T ToImageType(ScalarType value) {
+    if (!std::numeric_limits<T>::is_integer) return static_cast<T>(value);
+    const double v = std::round(static_cast<double>(value));
+    if (std::isnan(v)) return static_cast<T>(0);
+    if (v <= static_cast<double>(std::numeric_limits<T>::lowest())) return std::numeric_limits<T>::lowest();
+    if (v >= static_cast<double>(std::numeric_limits<T>::max())) return std::numeric_limits<T>::max();
+    return static_cast<T>(v);
+}
+
+/********************************************************************
+ * @brief reads the data of an image whose header was read
+ * (nifti_image_read(..., false)); false if the file has less data than
+ * the header announces (e.g., an incomplete .nii.gz). nifti_image_load
+ * (nifticlib 2.0.0) misses this: nifti_read_buffer returns (size_t)-1 for
+ * a short read, which passes its check (< ntot), so that the missing
+ * voxels were read as zeros. The same steps as nifti_image_load_prep
+ * (static in the library); a negative offset (ANALYZE): nifti_image_load
+ *******************************************************************/
+static bool LoadNiftiData(nifti_image* image) {
+    if (image->data != NULL) return true;
+    if (image->iname == NULL || image->iname_offset < 0 || image->nbyper <= 0 || image->nvox <= 0) {
+        return nifti_image_load(image) == 0;
+    }
+    const size_t ntot = nifti_get_volsize(image);
+    char* name = nifti_findimgname(image->iname, image->nifti_type);
+    if (name == NULL) return false;
+    znzFile fp = znzopen(name, "rb", nifti_is_gzfile(name));
+    free(name);
+    if (znz_isnull(fp)) return false;
+    if (znzseek(fp, static_cast<long>(image->iname_offset), SEEK_SET) < 0) {znzclose(fp); return false;}
+    image->data = calloc(1, ntot);  // freed by nifti_image_free
+    if (image->data == NULL) {znzclose(fp); return false;}
+    const size_t nread = nifti_read_buffer(fp, image->data, ntot, image);
+    znzclose(fp);
+    if (nread != ntot) {free(image->data); image->data = NULL; return false;}
+    return true;
+}
+
+/********************************************************************
+ * @brief what differs in the geometry of two images on the same grid
+ * (empty if nothing): the voxel size, or the orientation or position
+ * (sform, else qform; not compared if an image has neither)
+ *******************************************************************/
+static std::string GeometryDifference(const nifti_image* a, const nifti_image* b) {
+    double h = 0.0;
+    for (int i = 1; i <= 3; ++i) {
+        const double pa = std::abs(a->pixdim[i]), pb = std::abs(b->pixdim[i]);
+        if (std::abs(pa - pb) > 1E-3*std::max(pa, pb)) return "voxel sizes";
+        h = std::max(h, std::max(pa, pb));
+    }
+    auto affine = [](const nifti_image* im, mat44& m) -> bool {
+        if (im->sform_code > 0) {m = im->sto_xyz; return true;}
+        if (im->qform_code > 0) {m = im->qto_xyz; return true;}
+        return false;
+    };
+    mat44 ma, mb;
+    if (h > 0.0 && affine(a, ma) && affine(b, mb)) {
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                // the axes: 1e-3 of a voxel; the position: a tenth of a voxel
+                const double tol = (j < 3 ? 1E-3 : 1E-1)*h;
+                if (std::abs(static_cast<double>(ma.m[i][j]) - static_cast<double>(mb.m[i][j])) > tol) {
+                    return "orientations or positions (sform/qform)";
+                }
+            }
+        }
+    }
+    return "";
+}
+#endif
 
 /********************************************************************
  * @brief default constructor
@@ -81,8 +179,8 @@ PetscErrorCode ReadWriteReg::Initialize() {
     this->m_ReferenceImage.nx[2] = -1;
     this->m_ReferenceImage.read = false;
     this->m_ReferenceImage.write = false;
-    this->m_ReferenceImage.minval = -1.0;
-    this->m_ReferenceImage.maxval = -1.0;
+    this->m_ReferenceImage.shift.clear();
+    this->m_ReferenceImage.scale.clear();
 
 #ifdef REG_HAS_NIFTI
     this->m_TemplateImage.data = NULL;
@@ -93,8 +191,8 @@ PetscErrorCode ReadWriteReg::Initialize() {
     this->m_TemplateImage.nx[2] = -1;
     this->m_TemplateImage.read = false;
     this->m_TemplateImage.write = false;
-    this->m_TemplateImage.minval = -1.0;
-    this->m_TemplateImage.maxval = -1.0;
+    this->m_TemplateImage.shift.clear();
+    this->m_TemplateImage.scale.clear();
 
 #ifdef REG_HAS_NIFTI
     this->m_ImageData = NULL;
@@ -250,11 +348,38 @@ PetscErrorCode ReadWriteReg::CollectSizes() {
 
 
 /********************************************************************
+ * @brief x -> x*scale[k] + shift[k] for each component k (the units of the
+ * input image), or with normalize the map of Normalize, (x - shift[k])/scale[k]
+ *******************************************************************/
+static PetscErrorCode MapIntensities(Vec x, const std::vector<ScalarType>& shift,
+                                     const std::vector<ScalarType>& scale, bool normalize) {
+    PetscErrorCode ierr = 0;
+    ScalarType* p_x = NULL;
+    IntType nl;
+    PetscFunctionBegin;
+
+    const IntType nc = static_cast<IntType>(shift.size());
+    ierr = VecGetLocalSize(x, &nl); CHKERRQ(ierr);
+    nl /= nc;
+    ierr = VecGetArray(x, &p_x); CHKERRQ(ierr);
+    for (IntType k = 0; k < nc; ++k) {
+        for (IntType i = k*nl; i < (k+1)*nl; ++i) {
+            p_x[i] = normalize ? (p_x[i] - shift[k])/scale[k] : p_x[i]*scale[k] + shift[k];
+        }
+    }
+    ierr = VecRestoreArray(x, &p_x); CHKERRQ(ierr);
+
+    PetscFunctionReturn(ierr);
+}
+
+
+
+
+/********************************************************************
  * @brief read reference image from filename
  *******************************************************************/
 PetscErrorCode ReadWriteReg::ReadR(Vec* x, std::vector< std::string > filenames) {
     PetscErrorCode ierr = 0;
-    ScalarType maxval, minval;
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
@@ -271,10 +396,9 @@ PetscErrorCode ReadWriteReg::ReadR(Vec* x, std::vector< std::string > filenames)
 
     this->m_ReferenceImage.read = false;
 
-    ierr = VecMin(*x, NULL, &minval); CHKERRQ(ierr);
-    ierr = VecMax(*x, NULL, &maxval); CHKERRQ(ierr);
-    this->m_ReferenceImage.minval = minval;
-    this->m_ReferenceImage.maxval = maxval;
+    // not normalized (yet): see SetNormalizationR
+    this->m_ReferenceImage.shift.clear();
+    this->m_ReferenceImage.scale.clear();
 
     this->m_Opt->Exit(__func__);
 
@@ -289,7 +413,6 @@ PetscErrorCode ReadWriteReg::ReadR(Vec* x, std::vector< std::string > filenames)
  *******************************************************************/
 PetscErrorCode ReadWriteReg::ReadT(Vec* x, std::vector< std::string > filenames) {
     PetscErrorCode ierr = 0;
-    ScalarType maxval, minval;
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
@@ -306,10 +429,9 @@ PetscErrorCode ReadWriteReg::ReadT(Vec* x, std::vector< std::string > filenames)
 
     this->m_TemplateImage.read = false;
 
-    ierr = VecMin(*x, NULL, &minval); CHKERRQ(ierr);
-    ierr = VecMax(*x, NULL, &maxval); CHKERRQ(ierr);
-    this->m_TemplateImage.minval = minval;
-    this->m_TemplateImage.maxval = maxval;
+    // not normalized (yet): see SetNormalizationT
+    this->m_TemplateImage.shift.clear();
+    this->m_TemplateImage.scale.clear();
     
     this->m_Opt->Exit(__func__);
 
@@ -521,43 +643,33 @@ PetscErrorCode ReadWriteReg::Read(VecField* v, std::string fnx1,
  *******************************************************************/
 PetscErrorCode ReadWriteReg::WriteR(Vec x, std::string filename, bool multicomponent) {
     PetscErrorCode ierr = 0;
-    ScalarType maxval, minval;
-    IntType nc;
-    std::stringstream ss;
-    bool rescaled = false;
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
 
-    nc = this->m_Opt->m_Domain.nc;
-
-    this->m_ReferenceImage.write = true;
-    if (this->m_Opt->m_RegFlags.applyrescaling) {
-        if (this->m_ReferenceImage.minval != -1.0 && this->m_ReferenceImage.maxval != -1.0) {
-            minval = this->m_ReferenceImage.minval;
-            maxval = this->m_ReferenceImage.maxval;
-            if (this->m_Opt->m_Verbosity > 1) {
-                ss << "rescaling output [0,1] -> [" << minval << "," << maxval << "]";
-                ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
-            }
-            if (multicomponent) {
-                ierr = Rescale(x, minval, maxval, nc); CHKERRQ(ierr);
-            } else {
-                ierr = Rescale(x, minval, maxval); CHKERRQ(ierr);
-            }
-            rescaled = true;
+    // in the units of the input: the inverse of its normalization in the solver (Normalize), for
+    // the image or all its components; a single component of a multi-component image (the
+    // background of probability maps) is written as it is. Previously Rescale(x, min, max), which
+    // mapped the range of x to [0, max]: the minimum of the input was lost (an image in [100, 321]
+    // was written in [0, 321]; one in [-100, 121] in [0, 121]), and x was stretched to that range
+    const std::vector<ScalarType>& shift = this->m_ReferenceImage.shift;
+    const std::vector<ScalarType>& scale = this->m_ReferenceImage.scale;
+    const size_t ncx = multicomponent ? static_cast<size_t>(this->m_Opt->m_Domain.nc) : 1;
+    const bool rescale = this->m_Opt->m_RegFlags.applyrescaling && shift.size() == ncx;
+    if (rescale) {
+        if (this->m_Opt->m_Verbosity > 1) {
+            ierr = DbgMsg("writing in the units of the input image (inverse of the normalization)"); CHKERRQ(ierr);
         }
+        ierr = MapIntensities(x, shift, scale, false); CHKERRQ(ierr);
     }
 
+    this->m_ReferenceImage.write = true;
     ierr = this->Write(x, filename, multicomponent); CHKERRQ(ierr);
-
     this->m_ReferenceImage.write = false;
-    if (rescaled) {
-        if (multicomponent) {
-            ierr = Normalize(x, nc); CHKERRQ(ierr);
-        } else {
-            ierr = Normalize(x); CHKERRQ(ierr);
-        }
+
+    // x as before (normalized)
+    if (rescale) {
+        ierr = MapIntensities(x, shift, scale, true); CHKERRQ(ierr);
     }
 
     this->m_Opt->Exit(__func__);
@@ -573,50 +685,62 @@ PetscErrorCode ReadWriteReg::WriteR(Vec x, std::string filename, bool multicompo
  *******************************************************************/
 PetscErrorCode ReadWriteReg::WriteT(Vec x, std::string filename, bool multicomponent) {
     PetscErrorCode ierr = 0;
-    ScalarType maxval, minval;
-    IntType nc;
-    std::stringstream ss;
-    bool rescaled = false;
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
 
-
-    this->m_TemplateImage.write = true;
-
-    if (this->m_Opt->m_RegFlags.applyrescaling) {
-        if (this->m_TemplateImage.minval != -1.0 && this->m_TemplateImage.maxval != -1.0) {
-            nc = this->m_Opt->m_Domain.nc;
-            minval = this->m_TemplateImage.minval;
-            maxval = this->m_TemplateImage.maxval;
-            if (this->m_Opt->m_Verbosity > 1) {
-                ss << "rescaling output [0,1] -> [" << minval << "," << maxval << "]";
-                ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
-            }
-
-            if (multicomponent) {
-                ierr = Rescale(x, minval, maxval, nc); CHKERRQ(ierr);
-            } else {
-                ierr = Rescale(x, minval, maxval); CHKERRQ(ierr);
-            }
-            rescaled = true;
+    // in the units of the input: the inverse of its normalization in the solver (Normalize), for
+    // the image or all its components; a single component of a multi-component image (the
+    // background of probability maps) is written as it is. Previously Rescale(x, min, max), which
+    // mapped the range of x to [0, max]: the minimum of the input was lost (an image in [100, 321]
+    // was written in [0, 321]; one in [-100, 121] in [0, 121]), and x was stretched to that range
+    const std::vector<ScalarType>& shift = this->m_TemplateImage.shift;
+    const std::vector<ScalarType>& scale = this->m_TemplateImage.scale;
+    const size_t ncx = multicomponent ? static_cast<size_t>(this->m_Opt->m_Domain.nc) : 1;
+    const bool rescale = this->m_Opt->m_RegFlags.applyrescaling && shift.size() == ncx;
+    if (rescale) {
+        if (this->m_Opt->m_Verbosity > 1) {
+            ierr = DbgMsg("writing in the units of the input image (inverse of the normalization)"); CHKERRQ(ierr);
         }
+        ierr = MapIntensities(x, shift, scale, false); CHKERRQ(ierr);
     }
 
+    this->m_TemplateImage.write = true;
     ierr = this->Write(x, filename, multicomponent); CHKERRQ(ierr);
-
     this->m_TemplateImage.write = false;
-    if (rescaled) {
-        if (multicomponent) {
-            ierr = Normalize(x, nc); CHKERRQ(ierr);
-        } else {
-            ierr = Normalize(x); CHKERRQ(ierr);
-        }
+
+    // x as before (normalized)
+    if (rescale) {
+        ierr = MapIntensities(x, shift, scale, true); CHKERRQ(ierr);
     }
 
     this->m_Opt->Exit(__func__);
 
     PetscFunctionReturn(ierr);
+}
+
+
+
+
+/********************************************************************
+ * @brief the normalization of the reference (template) image in the
+ * solver (Normalize: x -> (x - shift[k])/scale[k] for each component k);
+ * WriteR (WriteT) write x*scale[k] + shift[k]. Set by CLAIREInterface,
+ * which normalizes the images (unless --no-rescaling)
+ *******************************************************************/
+PetscErrorCode ReadWriteReg::SetNormalizationR(const std::vector<ScalarType>& shift,
+                                               const std::vector<ScalarType>& scale) {
+    PetscFunctionBegin;
+    this->m_ReferenceImage.shift = shift;
+    this->m_ReferenceImage.scale = scale;
+    PetscFunctionReturn(0);
+}
+PetscErrorCode ReadWriteReg::SetNormalizationT(const std::vector<ScalarType>& shift,
+                                               const std::vector<ScalarType>& scale) {
+    PetscFunctionBegin;
+    this->m_TemplateImage.shift = shift;
+    this->m_TemplateImage.scale = scale;
+    PetscFunctionReturn(0);
 }
 
 
@@ -842,6 +966,43 @@ PetscErrorCode ReadWriteReg::ReadNII(Vec* x) {
         ierr = CommandLineError("could not read the image " + this->m_FileName + " (not a NIfTI file?)"); CHKERRQ(ierr);
     }
 
+    // checks of the header (read on every rank), so that every rank stops with exit code 2;
+    // previously, an unsupported data type stopped only rank 0 (a PETSc error), a file with
+    // several volumes was read as its first volume (the outputs had the same number of volumes,
+    // all but the first uninitialized), and a 2D image stopped with a message about the grid
+    if (!IsSupportedNiftiType(image->datatype)) {
+        ierr = CommandLineError("the image " + this->m_FileName + " has the data type "
+                                + nifti_datatype_string(image->datatype) + ", which CLAIRE does not read "
+                                "(integer or real numbers, one per voxel)"); CHKERRQ(ierr);
+    }
+    {
+        const long long n3 = static_cast<long long>(image->nx)*image->ny*image->nz;
+        const long long nvolumes = n3 > 0 ? static_cast<long long>(image->nvox)/n3 : 0;
+        ss << image->nx << "x" << image->ny << "x" << image->nz;
+        if (image->nx < 2 || image->ny < 2 || image->nz < 2) {
+            ierr = CommandLineError("the image " + this->m_FileName + " is not 3D (" + ss.str()
+                                    + "); CLAIRE registers 3D images"); CHKERRQ(ierr);
+        }
+        if (nvolumes != 1) {
+            ss << ", " << nvolumes << " volumes";
+            ierr = CommandLineError("the image " + this->m_FileName + " has more than one volume (" + ss.str()
+                                    + "); CLAIRE reads one 3D volume per file"); CHKERRQ(ierr);
+        }
+        ss.clear(); ss.str(std::string());
+    }
+
+    // load the data on rank 0, which distributes it; every rank learns whether it could be read
+    // (previously, e.g. for an incomplete .nii.gz, only rank 0 stopped)
+    {
+        int loaded = 1;
+        if (rank == 0) loaded = LoadNiftiData(image) ? 1 : 0;
+        MPI_Bcast(&loaded, 1, MPI_INT, 0, PETSC_COMM_WORLD);
+        if (!loaded) {
+            ierr = CommandLineError("could not read the data of the image " + this->m_FileName
+                                    + " (is the file incomplete or damaged?)"); CHKERRQ(ierr);
+        }
+    }
+
     // get number of grid points
 //    nx[0] = static_cast<IntType>(image->nx);
 //    nx[1] = static_cast<IntType>(image->ny);
@@ -905,6 +1066,29 @@ PetscErrorCode ReadWriteReg::ReadNII(Vec* x) {
            << nx[0] << ", before: " << this->m_nx[2] << "x" << this->m_nx[1] << "x" << this->m_nx[0]
            << "); register them affinely to the same grid first";
         ierr = CommandLineError(ss.str()); CHKERRQ(ierr);
+    }
+
+    // the same grid, but a different geometry in the headers (a warning): CLAIRE registers the
+    // voxel grids, and the outputs get the geometry of the reference image
+    {
+        const nifti_image* other = NULL;
+        if (this->m_TemplateImage.read && this->m_ReferenceImage.data != NULL && this->m_ReferenceImage.data != image) {
+            other = this->m_ReferenceImage.data;
+        } else if (this->m_ReferenceImage.read && this->m_TemplateImage.data != NULL && this->m_TemplateImage.data != image) {
+            other = this->m_TemplateImage.data;
+        }
+        if (other != NULL && rank == 0) {
+            const std::string diff = GeometryDifference(other, image);
+            if (!diff.empty()) {
+                std::string otherfile;
+                ierr = GetFileName(otherfile, other->fname != NULL ? std::string(other->fname) : std::string("")); CHKERRQ(ierr);
+                fprintf(stderr, "warning: the images %s and %s have the same grid size but different %s; CLAIRE "
+                        "registers the voxel grids and ignores the geometry in the headers (the outputs get that of "
+                        "the reference image); resample the images to the same grid first (e.g., by affine "
+                        "registration)\n", otherfile.c_str(), file.c_str(), diff.c_str());
+                fflush(stderr);
+            }
+        }
     }
 
     // pass number of grid points to options
@@ -1000,7 +1184,8 @@ PetscErrorCode ReadWriteReg::ReadNII(nifti_image* image) {
                 ierr = DbgMsg("reading data of type int8 (char)"); CHKERRQ(ierr);
             }
             datatype = CHAR;
-            ierr = this->ReadNII<char>(image); CHKERRQ(ierr);
+            // signed char: char is unsigned on some platforms (e.g., ARM)
+            ierr = this->ReadNII<signed char>(image); CHKERRQ(ierr);
             break;
         }
         case NIFTI_TYPE_UINT16:
@@ -1037,6 +1222,20 @@ PetscErrorCode ReadWriteReg::ReadNII(nifti_image* image) {
             }
             datatype = INT;
             ierr = this->ReadNII<int>(image); CHKERRQ(ierr);
+            break;
+        }
+        // 64-bit integers (e.g., label maps written by nibabel from NumPy integer arrays);
+        // previously not supported
+        case NIFTI_TYPE_UINT64:
+        {
+            datatype = ULONGLONG;
+            ierr = this->ReadNII<uint64_t>(image); CHKERRQ(ierr);
+            break;
+        }
+        case NIFTI_TYPE_INT64:
+        {
+            datatype = LONGLONG;
+            ierr = this->ReadNII<int64_t>(image); CHKERRQ(ierr);
             break;
         }
         case NIFTI_TYPE_FLOAT32:
@@ -1114,8 +1313,8 @@ template <typename T> PetscErrorCode ReadWriteReg::ReadNII(nifti_image* image) {
         }
     }
 
-    // load the image
-    if (nifti_image_load(image) == -1) {
+    // load the image (loaded already by ReadNII(Vec*), which checks that it can be read)
+    if (!LoadNiftiData(image)) {
         msg = "could not read image " + this->m_FileName;
         ierr = ThrowError(msg); CHKERRQ(ierr);
     }
@@ -1180,10 +1379,8 @@ PetscErrorCode ReadWriteReg::WriteNII(Vec x) {
         // orientation), but write out the data using the
         // datatype we have used for our computations
         if (this->m_ImageData == NULL) {   // only do this once
-            // if we have read the reference image
-            // note: the following will only be true
-            // on the master rank, because we allocate
-            // image data only there
+            // the header of the reference image if it was read, else that of the template image
+            // (every rank reads the headers; only rank 0 writes)
             if (this->m_ReferenceImage.data != NULL) {
                 this->m_ImageData = nifti_copy_nim_info(this->m_ReferenceImage.data);
             } else {
@@ -1199,10 +1396,22 @@ PetscErrorCode ReadWriteReg::WriteNII(Vec x) {
                 this->m_ImageData->datatype = NIFTI_TYPE_FLOAT64; // double precision
 #endif
                 this->m_ImageData->nbyper = sizeof(ScalarType);
-                // allocate image buffer
-                try {this->m_ImageData->data = new ScalarType[this->m_ImageData->nvox];}
-                catch (std::bad_alloc&) {
-                    ierr = ThrowError("allocation failed"); CHKERRQ(ierr);
+                // the values are written as they are: no scaling (scl_slope, scl_inter) and no
+                // display range (cal_min, cal_max) of the input image, which do not apply to the
+                // velocity, det(grad y), ... (previously copied: a viewer, or nibabel, scaled them)
+                this->m_ImageData->scl_slope = 1.0;
+                this->m_ImageData->scl_inter = 0.0;
+                this->m_ImageData->cal_min = 0.0;
+                this->m_ImageData->cal_max = 0.0;
+                // the image buffer, on the rank that writes (WriteNII<T>), with malloc: freed by
+                // nifti_image_free (previously new[], on every rank)
+                int rank;
+                MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+                if (rank == 0) {
+                    this->m_ImageData->data = calloc(this->m_ImageData->nvox, sizeof(ScalarType));
+                    if (this->m_ImageData->data == NULL) {
+                        ierr = ThrowError("allocation failed"); CHKERRQ(ierr);
+                    }
                 }
             }
         }
@@ -1221,7 +1430,7 @@ PetscErrorCode ReadWriteReg::WriteNII(Vec x) {
             }
             case NIFTI_TYPE_INT8:
             {
-                ierr = this->WriteNII<char>(&image, x); CHKERRQ(ierr);
+                ierr = this->WriteNII<signed char>(&image, x); CHKERRQ(ierr);
                 break;
             }
             case NIFTI_TYPE_UINT16:
@@ -1242,6 +1451,16 @@ PetscErrorCode ReadWriteReg::WriteNII(Vec x) {
             case NIFTI_TYPE_INT32:
             {
                 ierr = this->WriteNII<int>(&image, x); CHKERRQ(ierr);
+                break;
+            }
+            case NIFTI_TYPE_UINT64:
+            {
+                ierr = this->WriteNII<uint64_t>(&image, x); CHKERRQ(ierr);
+                break;
+            }
+            case NIFTI_TYPE_INT64:
+            {
+                ierr = this->WriteNII<int64_t>(&image, x); CHKERRQ(ierr);
                 break;
             }
             case NIFTI_TYPE_FLOAT32:
@@ -1377,7 +1596,7 @@ PetscErrorCode ReadWriteReg::WriteNII(nifti_image** image, Vec x) {
                         IntType j2 = i2 + this->m_iStartC[3*p+1];
                         IntType j3 = i3 + this->m_iStartC[3*p+2];
                         IntType l = GetLinearIndex(j1, j2, j3, nx);
-                        data[l] = static_cast<T>(this->m_Data[k++]);
+                        data[l] = ToImageType<T>(this->m_Data[k++]);
                     }  // for i1
                 }  // for i2
             }  // for i3

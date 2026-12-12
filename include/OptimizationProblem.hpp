@@ -132,10 +132,15 @@ class OptimizationProblem {
     /*! apply two level preconditioner */
     virtual PetscErrorCode CheckBounds(Vec, bool&) = 0;
 
+    /*! the direction of the derivative checks (default: unchanged); CLAIREDivReg projects it
+        onto divergence-free fields */
+    virtual PetscErrorCode DerivativeCheckDirection(Vec) {return 0;}
+
     /*! check gradient (derivative check via taylor expansion) */
-    /*! relerr (optional): gradient: worst |fd/(w'g) - 1| along w = g/||g||, with fd a central
-        difference of the objective; hessian: relative error of w'Hw against a second-order
-        central difference (best agreement over a few step sizes) */
+    /*! relerr (optional): gradient: worst |fd/(w'g) - 1| along w = g/||g|| (or the direction
+        that DerivativeCheckDirection makes of it), with fd a central difference of the
+        objective; hessian: relative error of w'Hw against a second-order central difference
+        (best agreement over a few step sizes) */
     PetscErrorCode DerivativeCheckGradient(ScalarType* relerr = NULL);
     /*! relerr: w'Hw vs the curvature of the objective; relerrgrad: w'Hw vs the
         derivative of the computed gradient (both: best over a few step sizes) */

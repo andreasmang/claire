@@ -103,8 +103,10 @@ PetscErrorCode ShowValues(Vec, IntType nc = 1);
 /*! rescale vector field to given bounds [xmin,xmax] */
 PetscErrorCode Rescale(Vec, ScalarType, ScalarType, IntType nc = 1);
 
-/*! normalize field to [0,1] */
-PetscErrorCode Normalize(Vec, IntType nc = 1);
+/*! normalize field to [0,1]; shift and scale (if not NULL): the map of each component,
+ *  x -> (x - shift[k])/scale[k] (after values below 0 are set to 0) */
+PetscErrorCode Normalize(Vec, IntType nc = 1, std::vector<ScalarType>* shift = NULL,
+                         std::vector<ScalarType>* scale = NULL);
 
 /*! compte pointwise norm of vector field */
 PetscErrorCode VecFieldPointWiseNorm(Vec, Vec, Vec, Vec);

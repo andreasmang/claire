@@ -394,7 +394,7 @@ PetscErrorCode Preprocessing::SetupGridChangeOps(IntType* nx_f, IntType* nx_c) {
  *******************************************************************/
 PetscErrorCode Preprocessing::Labels2MultiCompImage(Vec m, Vec labelmap, int lbl) {
     PetscErrorCode ierr = 0;
-    IntType nl, nc;
+    IntType nl;
     const ScalarType *p_labelmap = nullptr;
     ScalarType *p_m = nullptr;
     int label;
@@ -402,7 +402,6 @@ PetscErrorCode Preprocessing::Labels2MultiCompImage(Vec m, Vec labelmap, int lbl
 
     this->m_Opt->Enter(__func__);
 
-    nc = this->m_Opt->m_Domain.nc;
     nl = this->m_Opt->m_Domain.nl;
 
 //    ierr = Assert(1 == static_cast<unsigned int>(nc), "size mismatch"); CHKERRQ(ierr);

@@ -19,7 +19,9 @@ make -j 8 GPU_VERSION=80
 
 Set `GPU_VERSION` to the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S, or 90 for H100 and H200 (see [NVIDIA's list](https://developer.nvidia.com/cuda-gpus)). If you leave it out, PETSc's configure detects the GPU itself and therefore has to run on a node with a GPU. On clusters that use Slurm, start the binaries with `srun` (see [Executing CLAIRE](#execclaire)).
 
-The enviroment variables need to be sourced every time you log out of your computer or start a new bash (`source env_source.sh`). As an alternative, you can add the content of `env_source.sh` (for example) to your `.bashrc` or `.bash_profile`.
+Tested GPUs (12/2026, v0.09b, CUDA 12.9, GCC 12.4, OpenMPI 4.1.8; the dependencies, the build and `make test` as described here): V100 (`GPU_VERSION=70`), T4 (75), A100 (80), RTX A5000 (86), L40S (89), H200 (90) and RTX PRO 6000 Blackwell (120). The example registration of doc/data gave the same result on all of them.
+
+The environment variables need to be sourced every time you log out of your computer or start a new bash (`source env_source.sh`). As an alternative, you can add the content of `env_source.sh` (for example) to your `.bashrc` or `.bash_profile`.
 
 ### Step by Step  <a name="stepbystep"></a>
 

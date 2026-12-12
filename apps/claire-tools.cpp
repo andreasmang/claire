@@ -401,8 +401,10 @@ PetscErrorCode TransportProbabilityMaps(reg::RegToolsOpt* regopt) {
     ierr = registration->SetInitialGuess(v); CHKERRQ(ierr);
     ierr = registration->SolveForwardProblem(m1, probmap); CHKERRQ(ierr);
 
-    // write transported multi-component scalar field to file
-    ierr = readwrite->WriteT(m1, regopt->m_FileNames.xsc, nc); CHKERRQ(ierr);
+    // write transported multi-component scalar field to file: in floating point (like the Ravens
+    // map), with the header of the input; previously in the data type of the input, so that the
+    // probabilities transported from masks in uint8 were cut to 0 or 1
+    ierr = readwrite->Write(m1, regopt->m_FileNames.xsc, nc); CHKERRQ(ierr);
 
     // clean up
     if (v != NULL) {delete v; v = NULL;}
@@ -1501,12 +1503,18 @@ PetscErrorCode ConvertData(reg::RegToolsOpt* regopt) {
         ierr = reg::ThrowError("allocation failed"); CHKERRQ(ierr);
     }
 
-    // read reference image
+    // the values as they are read, without rescaling
+    regopt->m_RegFlags.applyrescaling = false;
+
+    // read the image (ReadT: its header is kept as that of the template image)
     ierr = ReadData(regopt, readwrite, m); CHKERRQ(ierr);
     ierr = reg::Assert(m != NULL, "null pointer"); CHKERRQ(ierr);
 
-    // output file name: RegToolsOpt::CheckArguments
-    ierr = readwrite->WriteR(m, regopt->m_FileNames.xsc); CHKERRQ(ierr);
+    // output file name: RegToolsOpt::CheckArguments. Written with the header of the input: its
+    // data type, voxel size, orientation and intensity scaling. Previously WriteR, which uses the
+    // header of a reference image, which is not read here: a new header (float32, without the
+    // geometry of the input)
+    ierr = readwrite->WriteT(m, regopt->m_FileNames.xsc); CHKERRQ(ierr);
 
     regopt->Exit(__func__);
 
@@ -1576,8 +1584,10 @@ PetscErrorCode ApplySmoothing(reg::RegToolsOpt* regopt) {
     // next to the input image, or in the output folder (--output)
     filename = regopt->OutputFileName(regopt->m_FileNames.isc, filename + "_smooth" + regopt->m_FileNames.extension);
 
-    // write smooth image to file
-    ierr = readwrite->WriteT(m, filename); CHKERRQ(ierr);
+    // write smooth image to file: in floating point, with the voxel size and orientation of the
+    // input (Write). Previously WriteT, in the data type of the input: smoothed masks in uint8 were
+    // cut back to 0 or 1 (and the result was stretched to the range of the input)
+    ierr = readwrite->Write(m, filename); CHKERRQ(ierr);
 
     regopt->Exit(__func__);
 

@@ -65,7 +65,7 @@ $BINDIR/claire --reference $datdir/brain01.nii.gz \
                --template $datdir/brain02.nii.gz
 ```
 
-**<span style="color:red">Important:</span>** The images have to be **affinely preregistered** (i.e., have the same grid size).
+**<span style="color:red">Important:</span>** The images have to be **affinely preregistered** (i.e., be on the same grid). CLAIRE registers the voxel grids and ignores the geometry in the NIfTI headers (voxel size, orientation; images with the same grid size and a different geometry give a warning); the outputs get the header of the reference image. CLAIRE reads 3D images with integer or real values (8 to 64 bits), one volume per file; for images with several components, repeat `--reference` and `--template`.
 
 `$datdir` points to the location where the data is located. The `--reference` option (short: `-r`) identifies the image to be used as a **reference image** (also called *fixed* or *target* image) and the `--template` option (short: `-t`) identifies the image to be used as a **template image** (i.e., the image to be registered; also called *floating* or *moving* image). The line break (backslash `\`) is only added for readability.
 

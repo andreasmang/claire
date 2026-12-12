@@ -11,6 +11,8 @@
 *.out
 *.exrc
 *.DS_Store
+# macOS metadata (AppleDouble), e.g. from archives made on a Mac
+._*
 bin/
 bingpu/
 bindev/

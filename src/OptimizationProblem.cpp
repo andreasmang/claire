@@ -254,7 +254,8 @@ PetscErrorCode OptimizationProblem::DerivativeCheckGradient(ScalarType* relerr) 
     // (w'g = ||g||), so the finite difference is far above round-off. The ratio fd/(w'g)
     // is 1 for a consistent gradient and inner product; a missing scale factor (e.g. the
     // Lebesgue measure hd or the time step ht) or a sign error moves it far from 1.
-    // relerr = worst |fd/(w'g) - 1| over the step sizes.
+    // relerr = worst |fd/(w'g) - 1| over the step sizes. DerivativeCheckDirection may change
+    // the direction (h1-seminorm-div: the divergence-free part of g; see CLAIREDivReg.cpp).
     // Step sizes: on the GPU, the semi-Lagrangian interpolation uses hardware texture
     // filtering (cudaFilterModeLinear), whose weights have 8 fractional bits. Steps h <= 0.1
     // move the departure points by less than 1/256 of a cell, and the measured ratio was
@@ -263,15 +264,18 @@ PetscErrorCode OptimizationProblem::DerivativeCheckGradient(ScalarType* relerr) 
     {
         const int nhc = 3;
         const ScalarType hc[nhc] = {1E0, 3E0, 1E1};
-        ScalarType normg, Jp, Jm, dfd, relmax = 0.0;
+        ScalarType normg, normd, wg, Jp, Jm, dfd, relmax = 0.0;
         ierr = VecNorm(g, NORM_2, &normg); CHKERRQ(ierr);
-        if (normg <= 0.0) {
+        ierr = VecCopy(g, w); CHKERRQ(ierr);
+        ierr = this->DerivativeCheckDirection(w); CHKERRQ(ierr);
+        ierr = VecNorm(w, NORM_2, &normd); CHKERRQ(ierr);
+        if (normg <= 0.0 || normd <= 0.0) {
             relmax = 1.0;  // a zero gradient cannot be checked; report it as a failure
         } else {
-            ierr = VecCopy(g, w); CHKERRQ(ierr);
-            ierr = VecScale(w, 1.0/normg); CHKERRQ(ierr);
-            snprintf(buffer, 256, "central difference along w = g/||g||  (hd = %e, ht = %e)",
-                     this->m_Opt->GetLebesgueMeasure(), this->m_Opt->GetTimeStepSize());
+            ierr = VecScale(w, 1.0/normd); CHKERRQ(ierr);
+            ierr = VecTDot(w, g, &wg); CHKERRQ(ierr);
+            snprintf(buffer, 256, "central difference along w (||w|| = %.3f ||g|| before scaling; hd = %e, ht = %e)",
+                     normd/normg, this->m_Opt->GetLebesgueMeasure(), this->m_Opt->GetTimeStepSize());
             ierr = DbgMsg(buffer); CHKERRQ(ierr);
             snprintf(buffer, 256, "%-12s %-13s %-13s %-12s", "h", "fd", "w'g", "fd/(w'g)");
             ierr = DbgMsg(buffer); CHKERRQ(ierr);
@@ -281,9 +285,9 @@ PetscErrorCode OptimizationProblem::DerivativeCheckGradient(ScalarType* relerr) 
                 ierr = VecWAXPY(vtilde, -hc[i], w, v); CHKERRQ(ierr);
                 ierr = this->EvaluateObjective(&Jm, vtilde); CHKERRQ(ierr);
                 dfd = (Jp - Jm)/(2.0*hc[i]);
-                snprintf(buffer, 256, "%e %+e %+e %+e", hc[i], dfd, normg, dfd/normg);
+                snprintf(buffer, 256, "%e %+e %+e %+e", hc[i], dfd, wg, dfd/wg);
                 ierr = DbgMsg(buffer); CHKERRQ(ierr);
-                relmax = std::max(relmax, static_cast<ScalarType>(std::abs(dfd/normg - 1.0)));
+                relmax = std::max(relmax, static_cast<ScalarType>(std::abs(dfd/wg - 1.0)));
             }
         }
         if (relerr != NULL) *relerr = relmax;
@@ -348,6 +352,11 @@ PetscErrorCode OptimizationProblem::DerivativeCheckHessian(ScalarType* relerr, S
 
     // normalize random number
     ierr = VecScale(v, 1.0/normv); CHKERRQ(ierr);
+    ierr = VecScale(w, 1.0/normw); CHKERRQ(ierr);
+    // the direction of the check (h1-seminorm-div: divergence free, so that w'Hw is the
+    // curvature of the objective; see CLAIREDivReg.cpp)
+    ierr = this->DerivativeCheckDirection(w); CHKERRQ(ierr);
+    ierr = VecNorm(w, NORM_2, &normw); CHKERRQ(ierr);
     ierr = VecScale(w, 1.0/normw); CHKERRQ(ierr);
 
     // compute value of objective functional

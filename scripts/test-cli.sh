@@ -676,6 +676,185 @@ else
   echo "  note: python3 not found; the label map tests are skipped"
 fi
 
+# NIfTI files as users have them (12/2026): data types, scaled values, several volumes, 2D, data
+# that cannot be read, a different voxel size; python3 (without NumPy) writes them from $image
+niiv() {
+  python3 - "$@" <<'EOF'
+import array, gzip, struct, sys
+
+TYPES = {2: "B", 4: "h", 8: "i", 16: "f", 32: "f", 64: "d", 256: "b", 512: "H", 768: "I", 1024: "q", 1280: "Q"}
+
+def read(path):
+    raw = gzip.open(path).read() if path.endswith(".gz") else open(path, "rb").read()
+    e = "<" if struct.unpack("<i", raw[:4])[0] == 348 else ">"
+    dim = struct.unpack(e + "8h", raw[40:56])
+    n = 1
+    for k in range(1, dim[0] + 1):
+        n *= dim[k]
+    datatype = struct.unpack(e + "h", raw[70:72])[0]
+    offset = int(struct.unpack(e + "f", raw[108:112])[0])
+    data = array.array(TYPES[datatype])
+    data.frombytes(raw[offset:offset + n * data.itemsize])
+    if (e == "<") != (sys.byteorder == "little"):
+        data.byteswap()
+    return bytearray(raw[:offset]), e, datatype, data
+
+def write(path, header, e, datatype, values, dims=None):
+    data = array.array(TYPES[datatype], values)
+    if (e == "<") != (sys.byteorder == "little"):
+        data.byteswap()
+    struct.pack_into(e + "hh", header, 70, datatype, 8 * data.itemsize * (2 if datatype == 32 else 1))
+    if dims is not None:
+        struct.pack_into(e + "8h", header, 40, *dims)
+    gzip.open(path, "wb").write(bytes(header) + data.tobytes())
+
+cmd, src = sys.argv[1], sys.argv[2]
+header, e, datatype, data = read(src)
+dim = list(struct.unpack(e + "8h", header[40:56]))
+top = max(max(abs(v) for v in data), 1e-12)
+if cmd == "int64":       # niiv int64 <image> <out>: values 0..1000, 64-bit integers
+    write(sys.argv[3], header, e, 1024, [round(1000 * v / top) for v in data])
+elif cmd == "edge":      # niiv edge <image> <out> <uint8|float32>: 0 and 255 (sharp edges)
+    write(sys.argv[3], header, e, 2 if sys.argv[4] == "uint8" else 16, [255 if v >= top / 2 else 0 for v in data])
+elif cmd == "scaled":    # niiv scaled <image> <out>: int16 (0..1000) with scl_slope 2, scl_inter 10
+    struct.pack_into(e + "ff", header, 112, 2.0, 10.0)
+    write(sys.argv[3], header, e, 4, [round(1000 * v / top) for v in data])
+elif cmd == "volumes":   # niiv volumes <image> <out>: two volumes
+    dim[0], dim[4] = max(dim[0], 4), 2
+    write(sys.argv[3], header, e, datatype, list(data) * 2, dim)
+elif cmd == "flat":      # niiv flat <image> <out>: the first slice (2D)
+    dim[3] = 1
+    write(sys.argv[3], header, e, datatype, data[:dim[1] * dim[2]], dim)
+elif cmd == "complex":   # niiv complex <image> <out>: complex64
+    write(sys.argv[3], header, e, 32, [x for v in data for x in (v, 0.0)])
+elif cmd == "truncated": # niiv truncated <image> <out>: the first half of the file
+    raw = bytes(header) + data.tobytes()
+    gzip.open(sys.argv[3], "wb").write(raw[:len(raw) // 2])
+elif cmd == "spacing":   # niiv spacing <image> <out>: twice the voxel size along x
+    pixdim = list(struct.unpack(e + "8f", header[76:108]))
+    pixdim[1] *= 2
+    struct.pack_into(e + "8f", header, 76, *pixdim)
+    write(sys.argv[3], header, e, datatype, data)
+elif cmd == "geometry":  # niiv geometry <image> <out>: int16 (0..1000), scl_slope 2, scl_inter 10, voxel size
+    # 1.5 x 0.8 x 2, rotated and shifted (qform and sform)
+    struct.pack_into(e + "8f", header, 76, 1.0, 1.5, 0.8, 2.0, 0, 0, 0, 0)
+    struct.pack_into(e + "ff", header, 112, 2.0, 10.0)
+    struct.pack_into(e + "hh", header, 252, 1, 2)
+    struct.pack_into(e + "6f", header, 256, 0.1, -0.2, 0.3, -90.0, -126.0, -72.0)
+    struct.pack_into(e + "12f", header, 280, 1.4, 0.1, 0.0, -90.0, -0.1, 0.8, 0.05, -126.0, 0.0, 0.0, 2.0, -72.0)
+    write(sys.argv[3], header, e, 4, [round(1000 * v / top) for v in data])
+elif cmd == "offset":    # niiv offset <image> <out> <c>: int16, values 0..1000 plus c
+    write(sys.argv[3], header, e, 4, [round(1000 * v / top) + int(sys.argv[4]) for v in data])
+elif cmd == "clamped":   # niiv clamped <a> <b>: max |b - max(a, 0)|
+    b = read(sys.argv[3])[3]
+    print(max(abs(y - max(x, 0)) for x, y in zip(data, b)))
+elif cmd == "compare":   # niiv compare <a> <b>: what differs (data type, scaling, voxel size, orientation, values)
+    h2, e2, t2, d2 = read(sys.argv[3])
+    def fields(h, e, t):
+        return {"data type": t, "scaling": struct.unpack(e + "ff", h[112:120]),
+                "voxel size": struct.unpack(e + "3f", h[80:92]),
+                "orientation": struct.unpack(e + "hh", h[252:256]) + struct.unpack(e + "18f", h[256:328])}
+    a, b = fields(header, e, datatype), fields(h2, e2, t2)
+    diff = [k for k in a if a[k] != b[k]] + (["values"] if list(data) != list(d2) else [])
+    print(", ".join(diff) if diff else "same")
+elif cmd == "type":      # niiv type <image>: data type, scl_slope, scl_inter
+    print(datatype, *struct.unpack(e + "ff", header[112:120]))
+elif cmd == "range":     # niiv range <image>: smallest and largest value
+    print(min(data), max(data))
+elif cmd == "maxdiff":   # niiv maxdiff <uint8 image> <float image>: max |a - b rounded to 0..255|
+    b = read(sys.argv[3])[3]
+    print(max(abs(x - min(max(round(y), 0), 255)) for x, y in zip(data, b)))
+EOF
+}
+if command -v python3 > /dev/null; then
+  fmt=$work/formats
+  mkdir -p "$fmt"
+  # 64-bit integers (nibabel writes NumPy integer arrays so); previously not supported. The
+  # output has the data type of the input
+  niiv int64 "$image" "$fmt/int64.nii.gz"
+  run img-int64 0 claire-tools transport-image --input "$fmt/int64.nii.gz" "${vel[@]}" -o "$fmt" \
+      --output-file t-int64.nii.gz
+  [[ $(niiv type "$fmt/t-int64.nii.gz" 2> /dev/null) == "1024 "* ]]
+  check $? "img-int64: the output is not int64 ($(niiv type "$fmt/t-int64.nii.gz" 2>&1))"
+  # an integer output is rounded and clamped to the range of its type: the interpolation
+  # overshoots at sharp edges (below 0, above 255), which wrapped around in uint8 (-1 became 255)
+  niiv edge "$image" "$fmt/edge-u8.nii.gz" uint8
+  niiv edge "$image" "$fmt/edge-f32.nii.gz" float32
+  run img-uint8 0 claire-tools transport-image --input "$fmt/edge-u8.nii.gz" "${vel[@]}" -o "$fmt" \
+      --output-file t-u8.nii.gz
+  run img-float32 0 claire-tools transport-image --input "$fmt/edge-f32.nii.gz" "${vel[@]}" -o "$fmt" \
+      --output-file t-f32.nii.gz
+  read -r lo hi <<< "$(niiv range "$fmt/t-f32.nii.gz" 2> /dev/null)"
+  awk -v a="${lo:-0}" -v b="${hi:-0}" 'BEGIN {exit !(a < -0.5 || b > 255.5)}'
+  check $? "img-float32: the transported edges do not overshoot (range $lo $hi); the uint8 check tests nothing"
+  near "$(niiv maxdiff "$fmt/t-u8.nii.gz" "$fmt/t-f32.nii.gz" 2> /dev/null)" 0 1 \
+      "img-uint8: largest difference to the float output (rounded, clamped to 0..255)"
+  # the scaling of the input image (scl_slope, scl_inter) is not copied to the outputs in floating
+  # point (the velocity, det(grad(y)), ...; here a transported probability map, with the same header)
+  niiv scaled "$image" "$fmt/scaled.nii.gz"
+  run img-scaled 0 claire-tools transport-probability-maps --input "$fmt/scaled.nii.gz" "${vel[@]}" -o "$fmt" \
+      --output-file scaled.nii.gz
+  [[ $(niiv type "$fmt/scaled-000.nii.gz" 2> /dev/null) == "16 1.0 0.0" ]]
+  check $? "img-scaled: output: data type, scl_slope, scl_inter $(niiv type "$fmt/scaled-000.nii.gz" 2>&1), expected 16 1.0 0.0"
+  # inputs that CLAIRE does not read: exit code 2 on every rank, with a message
+  niiv volumes "$image" "$fmt/volumes.nii.gz"
+  run img-volumes 2 claire-tools transport-image --input "$fmt/volumes.nii.gz" "${vel[@]}" -o "$fmt" --output-file t.nii.gz
+  contains img-volumes err "has more than one volume"
+  niiv flat "$image" "$fmt/flat.nii.gz"
+  run img-2d 2 claire-tools transport-image --input "$fmt/flat.nii.gz" "${vel[@]}" -o "$fmt" --output-file t.nii.gz
+  contains img-2d err "is not 3D"
+  niiv complex "$image" "$fmt/complex.nii.gz"
+  run img-complex 2 claire -r "$fmt/complex.nii.gz" -t "$image"
+  contains img-complex err "which CLAIRE does not read"
+  niiv truncated "$image" "$fmt/truncated.nii.gz"
+  run img-truncated 2 claire -r "$fmt/truncated.nii.gz" -t "$image"
+  contains img-truncated err "could not read the data of the image"
+  # probability maps transported from uint8 masks are written in floating point (previously
+  # uint8: the probabilities were cut to 0 or 1, and the volume of the map shrank)
+  niiv edge "$image" "$fmt/mask-u8.nii.gz" uint8
+  run img-probmap-uint8 0 claire-tools transport-probability-maps --input "$fmt/mask-u8.nii.gz" "${vel[@]}" -o "$fmt" \
+      --output-file pm.nii.gz
+  [[ $(niiv type "$fmt/pm-000.nii.gz" 2> /dev/null) == "16 "* ]]
+  check $? "img-probmap-uint8: the output is not float32 ($(niiv type "$fmt/pm-000.nii.gz" 2>&1))"
+  # claire-tools convert keeps the data type, the values and the header of the input (previously a
+  # new header in float32, without the voxel size and the orientation)
+  niiv geometry "$image" "$fmt/geometry.nii.gz"
+  mkdir -p "$fmt/converted"
+  run img-convert 0 claire-tools convert --input "$fmt/geometry.nii.gz" --format nifti -o "$fmt/converted"
+  [[ $(niiv compare "$fmt/geometry.nii.gz" "$fmt/converted/geometry.nii.gz" 2>&1) == "same" ]]
+  check $? "img-convert: differs from the input in: $(niiv compare "$fmt/geometry.nii.gz" "$fmt/converted/geometry.nii.gz" 2>&1)"
+  # claire-tools smooth writes float32 with the voxel size and orientation of the input (previously
+  # in the data type of the input: smoothed masks in uint8 were cut back to 0 or 1)
+  run img-smooth 0 claire-tools smooth --input "$fmt/geometry.nii.gz" --sigma 1 -o "$fmt"
+  [[ $(niiv type "$fmt/geometry_smooth.nii.gz" 2> /dev/null) == "16 1.0 0.0" ]]
+  check $? "img-smooth: data type, scl_slope, scl_inter $(niiv type "$fmt/geometry_smooth.nii.gz" 2>&1), expected 16 1.0 0.0"
+  [[ $(niiv compare "$fmt/geometry.nii.gz" "$fmt/geometry_smooth.nii.gz" 2>&1) == "data type, scaling, values" ]]
+  check $? "img-smooth: differs from the input in: $(niiv compare "$fmt/geometry.nii.gz" "$fmt/geometry_smooth.nii.gz" 2>&1), expected data type, scaling, values"
+  # the images that claire writes in the units of the input (template-image, reference-image,
+  # deformed-template) are the inverse of the normalization of the input: for an image in
+  # 100..1100 the input itself (previously 0..1100), for one in -100..900 the input with the values
+  # below 0 set to 0, as in the solver (previously stretched). The same image as reference and
+  # template, without smoothing: the solver does not change the images
+  niiv offset "$image" "$fmt/plus100.nii.gz" 100
+  run img-units-plus 0 claire -r "$fmt/plus100.nii.gz" -t "$fmt/plus100.nii.gz" --no-smoothing --newton-max-iter 1 \
+      --save template-image,reference-image -o "$fmt/plus100-"
+  for f in template-image reference-image; do
+    [[ $(niiv compare "$fmt/plus100.nii.gz" "$fmt/plus100-$f.nii.gz" 2>&1) == "same" ]]
+    check $? "img-units-plus: $f differs from the input in: $(niiv compare "$fmt/plus100.nii.gz" "$fmt/plus100-$f.nii.gz" 2>&1)"
+  done
+  niiv offset "$image" "$fmt/minus100.nii.gz" -100
+  run img-units-minus 0 claire -r "$fmt/minus100.nii.gz" -t "$fmt/minus100.nii.gz" --no-smoothing --newton-max-iter 1 \
+      --save template-image -o "$fmt/minus100-"
+  between "$(niiv clamped "$fmt/minus100.nii.gz" "$fmt/minus100-template-image.nii.gz" 2> /dev/null)" 0 0 \
+      "img-units-minus: largest difference of template-image to the input with the values below 0 set to 0"
+  # the same grid, but another voxel size: a warning
+  niiv spacing "$image" "$fmt/spacing.nii.gz"
+  run img-spacing 0 claire -r "$image" -t "$fmt/spacing.nii.gz" --newton-max-iter 1
+  contains img-spacing err "have the same grid size but different voxel sizes"
+else
+  echo "  note: python3 not found; the tests of image formats are skipped"
+fi
+
 # ---------------------------------------------------------------------- claire-test, claire-benchmark
 # (built with BUILD_TEST=yes)
 if [[ -x $bin/claire-test && -x $bin/claire-benchmark ]]; then

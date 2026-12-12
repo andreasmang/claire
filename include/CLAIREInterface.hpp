@@ -117,6 +117,8 @@ class CLAIREInterface {
 
     Vec m_TemplateImage;    ///< original template image (not overwritten)
     Vec m_ReferenceImage;   ///< original reference image (not overwritten)
+    // the normalization of the images (Normalize), for the outputs in the units of the inputs
+    std::vector<ScalarType> m_ShiftR, m_ScaleR, m_ShiftT, m_ScaleT;
     Vec m_Mask;             ///< mask image
     VecField* m_Solution;   ///< initial guess
     Vec m_AuxVariable;      ///< auxilariy variable

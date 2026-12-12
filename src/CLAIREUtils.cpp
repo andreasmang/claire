@@ -38,9 +38,12 @@ const char * basename(const char* path) {
 
 
 /********************************************************************
- * @brief rescale data to [0,1]
+ * @brief rescale data to [0,1]: x -> (x - shift)/scale for each component,
+ * with shift = max(min(x), 0) and scale = max(x) (values below 0 are set
+ * to 0); shift and scale (if not NULL) return this map, which
+ * ReadWriteReg::WriteR, WriteT invert (the outputs in the units of the input)
  *******************************************************************/
-PetscErrorCode Normalize(Vec x, IntType nc) {
+PetscErrorCode Normalize(Vec x, IntType nc, std::vector<ScalarType>* shift, std::vector<ScalarType>* scale) {
     PetscErrorCode ierr = 0;
     ScalarType xmin, xmax, xmin_g, xmax_g, *p_x = NULL;
     IntType nl, l;
@@ -73,7 +76,11 @@ PetscErrorCode Normalize(Vec x, IntType nc) {
 
         ierr = VecShift(x, -xmin); CHKERRQ(ierr);
         ierr = VecScale(x, 1.0/xmax); CHKERRQ(ierr);
+        if (shift != NULL) shift->assign(1, xmin);
+        if (scale != NULL) scale->assign(1, xmax);
     } else {
+        if (shift != NULL) shift->assign(nc, 0.0);
+        if (scale != NULL) scale->assign(nc, 1.0);
         // compute local size from input vector
         ierr = VecGetLocalSize(x, &nl); CHKERRQ(ierr);
         nl /= nc;
@@ -116,6 +123,8 @@ PetscErrorCode Normalize(Vec x, IntType nc) {
             for (IntType i = 0; i < nl; ++i) {
                 p_x[k*nl + i] = (p_x[k*nl + i] - xmin_g) / xmax_g;
             }
+            if (shift != NULL) (*shift)[k] = xmin_g;
+            if (scale != NULL) (*scale)[k] = xmax_g;
         }  // for all components
         ierr = VecRestoreArray(x, &p_x); CHKERRQ(ierr);
     }  // if else

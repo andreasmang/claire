@@ -126,7 +126,7 @@ PetscErrorCode TestInterpolation(RegOpt *m_Opt) {
   srand(1);
   
   IntType nx[3], istart[3], isize[3], nl;
-  ScalarType hx[3], scale;
+  ScalarType hx[3];
   
   nl = 1;
   for (int i = 0; i < 3; ++i) {
@@ -145,7 +145,6 @@ PetscErrorCode TestInterpolation(RegOpt *m_Opt) {
   ScalarType *ref  = new ScalarType[nl];
   ScalarType *eval = new ScalarType[nl];
   
-  int iq = 10;
 
   for (int i1 = 0; i1 < isize[0]; ++i1) {  // x1
     for (int i2 = 0; i2 < isize[1]; ++i2) {  // x2
@@ -469,7 +468,7 @@ PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
   
   IntType nx[3], isize[3], istart[3];
   IntType nl = 1, ng = 1;
-  ScalarType hx[3], scale;
+  ScalarType hx[3];
   double error=0, max=0, linf=0, global_linf=0;
   ScalarType m_GPUtime;
   // as in claire: cubic B-spline interpolation with its ghost planes (previously 3 ghost planes and
@@ -480,14 +479,12 @@ PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
   double timers[4] = {0,0,0,0};
   double global_error, global_max;
   ScalarType* m_tmpInterpol1 = nullptr, *m_tmpInterpol2 = nullptr;
-  double global_timers[4] = {0, 0, 0, 0};
   int nprocs, procid;
-  PetscRandom rctx;
     
   MPI_Comm_rank(MPI_COMM_WORLD, &procid);
   MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
   
-  Vec q = nullptr; ScalarType* p_q; // query points
+  Vec q = nullptr; // query points
   Vec xq = nullptr; ScalarType* p_xq; // query points
   Vec yq = nullptr; ScalarType* p_yq; // query points
   Vec zq = nullptr; ScalarType* p_zq; // query points
@@ -686,7 +683,6 @@ PetscErrorCode TestInterpolationMultiGPU(RegOpt *m_Opt) {
     double global_runtime, local_runtime;
     ierr = PetscPrintf(PETSC_COMM_WORLD, "Timings\n");
     for (auto zg : ZeitGeist::zgMap()) {
-        char txt[120];
         local_runtime = zg.second.Total_s();
         MPI_Reduce(&local_runtime, &global_runtime, 1, MPI_DOUBLE, MPI_MAX, 0, PETSC_COMM_WORLD); 
         PetscPrintf(PETSC_COMM_WORLD, "%16s: %5lix, %0.4e s\n", zg.first.c_str(), zg.second.Count()/repcount, global_runtime/repcount);

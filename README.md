@@ -69,7 +69,7 @@ mkdir -p results
 
 * The GPU version uses single precision. H2- and H3-type regularization norms are less accurate in single precision; the H3-norm is not available on the GPU.
 * The incompressible model (`--regularization h1-seminorm-stokes`) and grid continuation (`--grid-continuation`) are not available on the GPU; `claire` rejects them with exit code 2.
-* The input images must be affinely preregistered (same grid size).
+* The input images must be affinely preregistered (the same grid). CLAIRE registers the voxel grids and ignores the geometry in the NIfTI headers (voxel size, orientation); the outputs get the header of the reference image. It reads 3D images with integer or real values, one volume per file (several components: repeat `--reference` and `--template`).
 * The CPU version is in the `cpu` branch; it works, but new features are only added to the GPU version.
 
 ## Testing

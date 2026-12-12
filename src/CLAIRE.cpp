@@ -1252,8 +1252,6 @@ PetscErrorCode CLAIRE::ApplyInvHessian(Vec precx, Vec x, bool first, bool twolev
 
     kernel.nl = this->m_Opt->m_Domain.nl;
 
-    IntType *nx = this->m_Opt->m_FFT.nx;
-
     if (this->m_Regularization == NULL) {
         ierr = this->SetupRegularization(); CHKERRQ(ierr);
     }

@@ -251,7 +251,6 @@ PetscErrorCode TestTrajectory(RegOpt *m_Opt) {
   for (IntType i1 = 0; i1 < m_Opt->m_Domain.isize[0]; ++i1) {  // x1
     for (IntType i2 = 0; i2 < m_Opt->m_Domain.isize[1]; ++i2) {  // x2
       for (IntType i3 = 0; i3 < m_Opt->m_Domain.isize[2]; ++i3) {  // x3
-        ScalarType x1, x2, x3;
         IntType l = GetLinearIndex(i1, i2, i3, m_Opt->m_Domain.isize);
         pX[l*3+0] = m_Opt->m_Domain.hx[0]*static_cast<ScalarType>(i1 + m_Opt->m_Domain.istart[0]);
         pX[l*3+1] = m_Opt->m_Domain.hx[1]*static_cast<ScalarType>(i2 + m_Opt->m_Domain.istart[1]);
@@ -700,14 +699,13 @@ static PetscErrorCode DerivativeChecks(RegOpt* m_Opt, bool hessian, double tol) 
     }
     // H is the derivative of the computed gradient (all models)
     ierr = Check((name + "): w'Hw vs central difference of g").c_str(), relerrgrad, tol); CHKERRQ(ierr);
-    // H is the curvature of J, except for h1-seminorm-div: CLAIREDivReg premultiplies the
-    // gradient and the Hessian by an operator Q (the projection; the identity for div(v) = 0),
-    // so that the term of the penalty on div(v) cancels and H = beta_v A + Q H_D; w'Hw is then
-    // about half the curvature of J (measured 4.5e-3 vs 8.7e-3). The Newton step is the same,
-    // since Q cancels in Q H dv = -Q g.
-    if (model.model != RELAXEDSTOKES) {
-      ierr = Check((name + "): w'Hw vs central difference of J").c_str(), relerr, tol); CHKERRQ(ierr);
-    }
+    // H is the curvature of J. For h1-seminorm-div, CLAIREDivReg premultiplies the gradient
+    // and the Hessian by an operator Q (the identity for div(v) = 0), so that the term of the
+    // penalty on div(v) cancels and H = beta_v A + Q H_D; the checks use a divergence-free
+    // direction w (DerivativeCheckDirection), along which w'Hw is the curvature of J (along a
+    // random direction, w'Hw was about half of it: 4.5e-3 vs 8.7e-3). The Newton step is the
+    // same, since Q cancels in Q H dv = -Q g.
+    ierr = Check((name + "): w'Hw vs central difference of J").c_str(), relerr, tol); CHKERRQ(ierr);
   }
   m_Opt->m_Distance.type = distance0;
   m_Opt->m_RegNorm.type = norm0;

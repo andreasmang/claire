@@ -54,6 +54,10 @@ class CLAIREDivReg : public CLAIRE {
     virtual PetscErrorCode ApplyProjection();
     
     virtual PetscErrorCode CreateCoarseReg();
+
+ public:
+    /*! the direction of the derivative checks: divergence free (see the .cpp) */
+    virtual PetscErrorCode DerivativeCheckDirection(Vec);
     
  private:
     PetscErrorCode EvaluteRegularizationDIV(ScalarType*);
