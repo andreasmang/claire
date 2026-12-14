@@ -27,6 +27,12 @@
 #include "cuda_fp16.h"
 #include "cuda_bf16.h"
 
+namespace reg {
+// out of GPU memory: a message with advice, exit code 1 on every task (CLAIREUtils.cpp)
+void ExitOutOfGPUMemory(const char* what);
+}
+
+
 #define HALO 4 
 #define spencil 4
 #define lpencil 32
@@ -650,6 +656,7 @@ cudaTextureObject_t gpuInitEmptyGradientTexture(IntType *nx) {
    cudaExtent extent = make_cudaExtent(nx[2], nx[1], nx[0]);
    cudaArray* cuArray;
    err = cudaMalloc3DArray(&cuArray, &channelDesc, extent, 0);
+   if (err == cudaErrorMemoryAllocation) reg::ExitOutOfGPUMemory("the texture of the gradient");
    if (err != cudaSuccess){
         fprintf(stderr, "Failed to allocate 3D cudaArray (error code %s)!\n", cudaGetErrorString(err));
         exit(EXIT_FAILURE);

@@ -6,8 +6,14 @@
 #if (cudaError == 0) && (cufftError == 0)
 #include <stdio.h>
 #include <stdlib.h>
+namespace reg {
+// out of GPU memory: a message with advice, exit code 1 on every task (CLAIREUtils.cpp)
+void ExitOutOfGPUMemory(const char* what);
+}
+// 2: cudaErrorMemoryAllocation and CUFFT_ALLOC_FAILED (e.g., the plans of the FFT)
 #define cudaCheck(e) {                                           \
   int err = static_cast<int>(e);                                 \
+  if (err == 2) reg::ExitOutOfGPUMemory("FFT");                  \
   if(err) {                                                      \
     printf("CUDA error code %s:%d: %i\n",__FILE__,__LINE__,err); \
     exit(EXIT_FAILURE);                                          \

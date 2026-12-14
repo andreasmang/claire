@@ -40,6 +40,9 @@ int main(int argc, char **argv) {
 #endif
 #endif
 
+    // out of GPU memory: a message with advice and exit code 1 (reg::ExitOutOfGPUMemory)
+    ierr = reg::SetErrorHandler(); CHKERRQ(ierr);
+
     PetscFunctionBegin;
 
     // allocate class for controlling everything; stops after --help/--version/--print-config

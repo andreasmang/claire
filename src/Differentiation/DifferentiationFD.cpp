@@ -119,6 +119,8 @@ PetscErrorCode DifferentiationFD::SetupData(ScalarType *x1, ScalarType *x2, Scal
                            halo); CHKERRQ(ierr);*/
     } else {
       ierr = AllocateOnce(this->m_GhostPlan, this->m_Opt, nghost); CHKERRQ(ierr);
+      // the buffers of GhostPlan (cudaMalloc in its constructor; out of memory: see reg::SetErrorHandler)
+      ierr = cudaGetLastError(); CHKERRCUDA(ierr);
       IntType istart_g[3];
       //size_t nlghost;
       size_t g_alloc_max = this->m_GhostPlan->get_ghost_local_size_x(isizeg, istart_g);
@@ -126,7 +128,7 @@ PetscErrorCode DifferentiationFD::SetupData(ScalarType *x1, ScalarType *x2, Scal
 
       // ghost data mem alloc on CPU
       //this->m_Ghost = reinterpret_cast<ScalarType*>(accfft_alloc(this->g_alloc_max));
-      cudaMalloc((void**)&this->m_Ghost, g_alloc_max);
+      ierr = cudaMalloc((void**)&this->m_Ghost, g_alloc_max); CHKERRCUDA(ierr);
       // work memory on CPU
       //this->m_Work = reinterpret_cast<ScalarType*>(accfft_alloc(sizeof(ScalarType)*this->m_Opt->m_Domain.nl));
       // ghost data mem alloc on GPU

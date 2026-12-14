@@ -105,12 +105,14 @@ PetscErrorCode SemiLagrangianGPUNew::Initialize() {
       // ranks)
       this->nghost = gpuInterpGhostWidth(this->m_Opt->m_PDESolver.iporder);
       ierr = AllocateOnce(this->m_GhostPlan, this->m_Opt, this->nghost); CHKERRQ(ierr);
+      // the buffers of GhostPlan (cudaMalloc in its constructor; out of memory: see reg::SetErrorHandler)
+      ierr = cudaGetLastError(); CHKERRCUDA(ierr);
       this->g_alloc_max = this->m_GhostPlan->get_ghost_local_size_x(this->isize_g, this->istart_g);
       this->nlghost  = this->isize_g[0];
       this->nlghost *= this->isize_g[1];
       this->nlghost *= this->isize_g[2];
       
-      cudaMalloc((void**)&this->m_VecFieldGhost, this->g_alloc_max); 
+      ierr = cudaMalloc((void**)&this->m_VecFieldGhost, this->g_alloc_max); CHKERRCUDA(ierr);
 
       ierr = AllocateOnce(this->m_StatePlan, this->g_alloc_max, this->cuda_aware);
       this->m_StatePlan->allocate(nl, this->m_Dofs, 2, this->nghost, this->isize_g);
@@ -211,15 +213,15 @@ PetscErrorCode SemiLagrangianGPUNew::InitializeInterpolationTexture() {
       //isize[2] = static_cast<int>(this->m_Opt->m_Domain.isize[2]);
       this->m_texture = gpuInitEmptyTexture(this->m_Opt->m_Domain.isize);
       if (this->m_Opt->m_PDESolver.iporder == 3) {
-        cudaMalloc((void**) &this->m_tmpInterpol1, sizeof(float)*this->m_Opt->m_Domain.nl);
-        cudaMalloc((void**) &this->m_tmpInterpol2, sizeof(float)*this->m_Opt->m_Domain.nl);
+        ierr = cudaMalloc((void**) &this->m_tmpInterpol1, sizeof(float)*this->m_Opt->m_Domain.nl); CHKERRCUDA(ierr);
+        ierr = cudaMalloc((void**) &this->m_tmpInterpol2, sizeof(float)*this->m_Opt->m_Domain.nl); CHKERRCUDA(ierr);
       }
     } else {
       this->m_texture = gpuInitEmptyTexture(this->isize_g);
       if (this->m_Opt->m_PDESolver.iporder == 3) {
         // the prefilter of the B-spline, on the x-slab with its ghost planes
-        cudaMalloc((void**) &this->m_tmpInterpol1, sizeof(float)*this->nlghost);
-        cudaMalloc((void**) &this->m_tmpInterpol2, sizeof(float)*this->nlghost);
+        ierr = cudaMalloc((void**) &this->m_tmpInterpol1, sizeof(float)*this->nlghost); CHKERRCUDA(ierr);
+        ierr = cudaMalloc((void**) &this->m_tmpInterpol2, sizeof(float)*this->nlghost); CHKERRCUDA(ierr);
       }
     }
     

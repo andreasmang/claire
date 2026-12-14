@@ -66,6 +66,12 @@ PetscErrorCode ThrowErrorMsg(std::exception&, int, const char*);
 
 /*! mpi error handling */
 PetscErrorCode MPIERRQ(int);
+
+/*! out of GPU memory: a message with advice, exit code 1 on every task (what: the allocation) */
+void ExitOutOfGPUMemory(const char* what);
+
+/*! error handler of PETSc: out of GPU memory (ExitOutOfGPUMemory), else PETSc's trace back */
+PetscErrorCode SetErrorHandler();
 #ifdef REG_HAS_PNETCDF
 PetscErrorCode NCERRQ(int);
 #endif
@@ -100,8 +106,11 @@ PetscErrorCode VecNorm(Vec, IntType);
 /*! compute norm of vector field */
 PetscErrorCode ShowValues(Vec, IntType nc = 1);
 
-/*! rescale vector field to given bounds [xmin,xmax] */
+/*! scale the data of the synthetic problems (not to [xmin,xmax] in general; see CLAIREUtils.cpp) */
 PetscErrorCode Rescale(Vec, ScalarType, ScalarType, IntType nc = 1);
+
+/*! map the data to [xmin,xmax] (each component) */
+PetscErrorCode RescaleToRange(Vec, ScalarType, ScalarType, IntType nc = 1);
 
 /*! normalize field to [0,1]; shift and scale (if not NULL): the map of each component,
  *  x -> (x - shift[k])/scale[k] (after values below 0 are set to 0) */

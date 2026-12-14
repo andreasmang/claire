@@ -78,6 +78,9 @@ int main(int argc, char **argv) {
 #endif
 #endif
 #endif
+    // out of GPU memory: a message with advice and exit code 1 (reg::ExitOutOfGPUMemory)
+    ierr = reg::SetErrorHandler(); CHKERRQ(ierr);
+
     PetscFunctionBegin;
 
     // allocate class for controlling everything; stops after --help/--version/--print-config
@@ -1355,8 +1358,9 @@ PetscErrorCode ComputeResidual(reg::RegToolsOpt* regopt) {
     ierr = readwrite->ReadT(&mT, regopt->m_FileNames.mt); CHKERRQ(ierr);
     ierr = reg::Assert(mT != NULL, "null pointer"); CHKERRQ(ierr);
 
-    ierr = reg::Rescale(mR, 0, 1); CHKERRQ(ierr);
-    ierr = reg::Rescale(mT, 0, 1); CHKERRQ(ierr);
+    // both images in [0,1] (previously Rescale, which only scaled an image whose minimum is not 0)
+    ierr = reg::RescaleToRange(mR, 0, 1); CHKERRQ(ierr);
+    ierr = reg::RescaleToRange(mT, 0, 1); CHKERRQ(ierr);
 
     ierr = VecGetArray(mR, &p_mr); CHKERRQ(ierr);
     ierr = VecGetArray(mT, &p_mt); CHKERRQ(ierr);

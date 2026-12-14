@@ -20,6 +20,7 @@
 #ifndef _CLAIREUTILS_CPP_
 #define _CLAIREUTILS_CPP_
 
+#include <cstring>
 #include "CLAIREUtils.hpp"
 
 //#include "cuda_helper.hpp"
@@ -537,6 +538,57 @@ PetscErrorCode ThrowErrorMsg(std::string msg, int line, const char *file) {
 
 
 /********************************************************************
+ * @brief out of GPU memory: a message with advice in place of the error of
+ * the library, and exit code 1 on every task (MPI_Abort: the other tasks may
+ * not run out of memory). Previously a PETSc error (exit code 97), "CUDA
+ * Error: out of memory" in a kernel and exit code 2, or the exit of one task
+ *******************************************************************/
+void ExitOutOfGPUMemory(const char* what) {
+    int rank = 0, nprocs = 1, device = -1;
+    size_t freemem = 0, totalmem = 0;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
+#ifdef REG_HAS_CUDA
+    cudaGetDevice(&device);
+    cudaMemGetInfo(&freemem, &totalmem);
+#endif
+    fprintf(stderr, "error: out of GPU memory (%s; MPI task %d of %d, GPU %d with %.0f GB): the grid needs more "
+            "memory than the GPUs have. Run on more GPUs (one MPI task per GPU, e.g., srun -n 4; the grid is "
+            "divided between them), on GPUs with more memory, or on a coarser grid (claire-tools resample). With "
+            "the default settings, a 512^3 grid needs about 33 GB on one GPU, or about 20 GB on each of two\n",
+            what, rank, nprocs, device, static_cast<double>(totalmem)/1e9);
+    fflush(stderr);
+    MPI_Abort(MPI_COMM_WORLD, 1);
+}
+
+
+
+
+/********************************************************************
+ * @brief the error handler of PETSc for the programs: out of GPU memory
+ * (an allocation of PETSc, or CHKERRCUDA) stops with ExitOutOfGPUMemory;
+ * every other error goes to PETSc's trace back
+ *******************************************************************/
+static PetscErrorCode ErrorHandler(MPI_Comm comm, int line, const char* fun, const char* file, PetscErrorCode n,
+                                   PetscErrorType p, const char* mess, void* ctx) {
+    if (p == PETSC_ERROR_INITIAL && (n == PETSC_ERR_GPU || n == PETSC_ERR_GPU_RESOURCE) && mess != NULL
+        && (std::strstr(mess, "out of memory") != NULL || std::strstr(mess, "ALLOC_FAILED") != NULL)) {
+        const std::string what = std::string("in ") + (fun != NULL ? fun : "?");
+        ExitOutOfGPUMemory(what.c_str());
+    }
+    return PetscTraceBackErrorHandler(comm, line, fun, file, n, p, mess, ctx);
+}
+PetscErrorCode SetErrorHandler() {
+    PetscErrorCode ierr = 0;
+    PetscFunctionBegin;
+    ierr = PetscPushErrorHandler(ErrorHandler, NULL); CHKERRQ(ierr);
+    PetscFunctionReturn(ierr);
+}
+
+
+
+
+/********************************************************************
  * @brief mpi error handling
  *******************************************************************/
 PetscErrorCode MPIERRQ(int cerr) {
@@ -729,7 +781,12 @@ PetscErrorCode ComputeBackGround(Vec background, Vec x, IntType nc) {
 
 
 /********************************************************************
- * @brief rescale data to [xminout,xmaxout]
+ * @brief scale the data for the synthetic problems, whose results depend on
+ * it (kept as it is): one component: the minimum is moved to 0 if it is below
+ * -1e-6, and x is scaled by xmaxout/(max - min); xminout is not used. Several
+ * components: x -> (x + xminout - min)*xmaxout/max. [xminout,xmaxout] only if
+ * the minimum is 0 (or negative, one component); to map [min,max] to
+ * [xminout,xmaxout], use RescaleToRange
  *******************************************************************/
 PetscErrorCode Rescale(Vec x, ScalarType xminout, ScalarType xmaxout, IntType nc) {
     PetscErrorCode ierr = 0;
@@ -802,6 +859,66 @@ PetscErrorCode Rescale(Vec x, ScalarType xminout, ScalarType xmaxout, IntType nc
                 p_x[k*nl + i] = xscale*(p_x[k*nl + i] + xshift);
             }
 
+        }  // for all components
+        ierr = VecRestoreArray(x, &p_x); CHKERRQ(ierr);
+    }  // if else
+
+    PetscFunctionReturn(ierr);
+}
+
+
+
+
+/********************************************************************
+ * @brief map the data to [xminout,xmaxout]: x -> xminout + (x - min)*(xmaxout -
+ * xminout)/(max - min) for each component (left as it is if max - min <= 1e-6).
+ * Used by claire-tools residual, which used Rescale: an image in [100,1100]
+ * became [0.1,1.1]
+ *******************************************************************/
+PetscErrorCode RescaleToRange(Vec x, ScalarType xminout, ScalarType xmaxout, IntType nc) {
+    PetscErrorCode ierr = 0;
+    ScalarType xmin, xmax, xmin_g, xmax_g, xscale, *p_x = NULL;
+    IntType nl, l;
+    int rval;
+    PetscFunctionBegin;
+
+    if (nc == 1) {
+        // get max and min values
+        ierr = VecMin(x, NULL, &xmin); CHKERRQ(ierr);
+        ierr = VecMax(x, NULL, &xmax); CHKERRQ(ierr);
+        if (xmax - xmin > 1e-6) {
+            // in this order (no shift by 0): the same values as before where they were right
+            xscale = (xmaxout - xminout) / (xmax - xmin);
+            if (xmin != 0.0) {ierr = VecShift(x, -xmin); CHKERRQ(ierr);}
+            ierr = VecScale(x, xscale); CHKERRQ(ierr);
+            if (xminout != 0.0) {ierr = VecShift(x, xminout); CHKERRQ(ierr);}
+        }
+    } else {
+        // compute local size from input vector
+        ierr = VecGetLocalSize(x, &nl); CHKERRQ(ierr);
+        nl /= nc;
+        ierr = VecGetArray(x, &p_x); CHKERRQ(ierr);
+        for (IntType k = 0; k < nc; ++k) {
+            xmin = std::numeric_limits<ScalarType>::max();
+            xmax = std::numeric_limits<ScalarType>::lowest();
+            // get min and max values
+            for (IntType i = 0; i < nl; ++i) {
+                l = k*nl + i;
+                if (p_x[l] < xmin) {xmin = p_x[l];}
+                if (p_x[l] > xmax) {xmax = p_x[l];}
+            }
+            // get min accross all procs
+            rval = MPI_Allreduce(&xmin, &xmin_g, 1, MPIU_REAL, MPI_MIN, PETSC_COMM_WORLD);
+            ierr = Assert(rval == MPI_SUCCESS, "mpi reduce returned error"); CHKERRQ(ierr);
+            // get max accross all procs
+            rval = MPI_Allreduce(&xmax, &xmax_g, 1, MPIU_REAL, MPI_MAX, PETSC_COMM_WORLD);
+            ierr = Assert(rval == MPI_SUCCESS, "mpi reduce returned error"); CHKERRQ(ierr);
+            if (xmax_g - xmin_g <= 1e-6) continue;
+            xscale = (xmaxout - xminout) / (xmax_g - xmin_g);
+            // apply shift and scale
+            for (IntType i = 0; i < nl; ++i) {
+                p_x[k*nl + i] = (p_x[k*nl + i] - xmin_g)*xscale + xminout;
+            }
         }  // for all components
         ierr = VecRestoreArray(x, &p_x); CHKERRQ(ierr);
     }  // if else

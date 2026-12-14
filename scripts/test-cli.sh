@@ -847,6 +847,15 @@ if command -v python3 > /dev/null; then
       --save template-image -o "$fmt/minus100-"
   between "$(niiv clamped "$fmt/minus100.nii.gz" "$fmt/minus100-template-image.nii.gz" 2> /dev/null)" 0 0 \
       "img-units-minus: largest difference of template-image to the input with the values below 0 set to 0"
+  # claire-tools residual maps both images to [0,1] (min to 0, max to 1); previously an image whose
+  # minimum was not 0 was only scaled (100..1100 became 0.1..1.1). The same image in 0..1000 and in
+  # 100..1100: residual 1 (no difference) everywhere; previously 0.9
+  niiv offset "$image" "$fmt/plus0.nii.gz" 0
+  mkdir -p "$fmt/residual"
+  run img-residual 0 claire-tools residual --reference "$fmt/plus100.nii.gz" --template "$fmt/plus0.nii.gz" -o "$fmt/residual"
+  read -r lo hi <<< "$(niiv range "$fmt/residual/residual.nii.gz" 2> /dev/null)"
+  between "$lo" 0.9999 1.0001 "img-residual: smallest value of the residual"
+  between "$hi" 0.9999 1.0001 "img-residual: largest value of the residual"
   # the same grid, but another voxel size: a warning
   niiv spacing "$image" "$fmt/spacing.nii.gz"
   run img-spacing 0 claire -r "$image" -t "$fmt/spacing.nii.gz" --newton-max-iter 1

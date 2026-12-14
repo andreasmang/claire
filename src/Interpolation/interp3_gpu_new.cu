@@ -16,6 +16,12 @@
 #include "zeitgeist.hpp"
 #include <math.h>
 
+namespace reg {
+// out of GPU memory: a message with advice, exit code 1 on every task (CLAIREUtils.cpp)
+void ExitOutOfGPUMemory(const char* what);
+}
+
+
 
 #define PI ((double)3.14159265358979323846264338327950288419716939937510)
 #define TWO_PI 2.0f*CUDART_PI
@@ -880,6 +886,7 @@ extern "C" cudaTextureObject_t gpuInitEmptyTexture(IntType* nx) {
    cudaArray* cuArray;
    
    err = cudaMalloc3DArray(&cuArray, &channelDesc, extent, 0);
+   if (err == cudaErrorMemoryAllocation) reg::ExitOutOfGPUMemory("the texture of the interpolation");
    if (err != cudaSuccess){
         fprintf(stderr, "Failed to allocate 3D cudaArray (error code %s)!\n", cudaGetErrorString(err));
         exit(EXIT_FAILURE);

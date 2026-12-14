@@ -1019,7 +1019,7 @@ PetscErrorCode VecField::GetComponents(ScalarType *pX, std::string format) {
                 sizeof(ScalarType)*nl, cudaMemcpyDeviceToDevice); CHKERRCUDA(ierr);
     } else {
         //printf("getting strided components\n");
-      ierr = CopyStridedToFlatVec(pX, p_x1, p_x2, p_x3, nl); CHKERRCUDA(ierr);
+      ierr = CopyStridedToFlatVec(pX, p_x1, p_x2, p_x3, nl); CHKERRQ(ierr);
     }
 #else
     if (block) {

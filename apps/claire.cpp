@@ -51,6 +51,8 @@ int main(int argc, char **argv) {
     PetscDeviceInitialize(PETSC_DEVICE_CUDA);
 #endif
 #endif
+    // out of GPU memory: a message with advice and exit code 1 (reg::ExitOutOfGPUMemory)
+    ierr = reg::SetErrorHandler(); CHKERRQ(ierr);
 
     PetscFunctionBegin;
 

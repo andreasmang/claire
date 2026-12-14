@@ -15,7 +15,12 @@
   #include "petsccuda.h"
 #endif
 #ifndef CHKERRCUDA
-  #define CHKERRCUDA CHKERRQ
+  // a CUDA error (cudaError_t) as a PETSc error with the message of CUDA (out of memory: see
+  // reg::SetErrorHandler). Previously CHKERRQ, which took the number of the CUDA error for a PETSc
+  // error code ("out-of-range error code 2" for out of memory, and exit code 2)
+  #define CHKERRCUDA(e) do { const int reg_cuda_err_ = static_cast<int>(e); \
+      if (PetscUnlikely(reg_cuda_err_ != 0)) SETERRQ(PETSC_COMM_SELF, PETSC_ERR_GPU, "CUDA error %d (%s)", \
+          reg_cuda_err_, cudaGetErrorString(static_cast<cudaError_t>(reg_cuda_err_))); } while (0)
 #endif
   #include <cuda.h>
   #include <cuda_runtime_api.h>
