@@ -642,7 +642,7 @@ class RegOpt {
         #ifdef _REG_DEBUG_
         std::stringstream ss;
         ss << std::string(this->m_Indent++, ' ') << ">> " << fname << std::endl;
-        PetscPrintf(PETSC_COMM_WORLD, ss.str().c_str());
+        PetscPrintf(PETSC_COMM_WORLD, "%s", ss.str().c_str());
         #endif
     }
 
@@ -650,7 +650,7 @@ class RegOpt {
         #ifdef _REG_DEBUG_
         std::stringstream ss;
         ss << std::string(--this->m_Indent, ' ') << "<< " << fname << std::endl;
-        PetscPrintf(PETSC_COMM_WORLD, ss.str().c_str());
+        PetscPrintf(PETSC_COMM_WORLD, "%s", ss.str().c_str());
         #endif
     }
 

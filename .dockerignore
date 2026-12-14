@@ -1,0 +1,9 @@
+# container/Dockerfile copies only the sources; keep builds, images and data out of the context
+.git
+bin
+obj
+lib
+deps/lib
+deps/*.tar.gz
+deps/env_source.sh
+*.sif

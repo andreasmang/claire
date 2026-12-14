@@ -45,7 +45,7 @@ void TestFunction(ScalarType &val, const ScalarType x1, const ScalarType x2, con
 }
 
 inline void printOnMaster(std::string msg) {
-  PetscPrintf(PETSC_COMM_WORLD, msg.c_str());
+  PetscPrintf(PETSC_COMM_WORLD, "%s", msg.c_str());
 }
 
 static void printGPUMemory(int rank) {
@@ -54,7 +54,7 @@ static void printGPUMemory(int rank) {
       cudaMemGetInfo(&free, &used);
       used -= free;
       std::string msg = "Used mem = " + std::to_string(used/1E9) + " GB, Free mem = " + std::to_string(free/1E9) + " GB\n";
-      PetscPrintf(PETSC_COMM_WORLD, msg.c_str());
+      PetscPrintf(PETSC_COMM_WORLD, "%s", msg.c_str());
     }
 }
 
@@ -66,13 +66,13 @@ void printVector(T* x, int n, std::string name) {
         msg += (std::to_string(x[i]) + ",");
     }
     msg += "\n";
-    PetscPrintf(PETSC_COMM_WORLD, msg.c_str());
+    PetscPrintf(PETSC_COMM_WORLD, "%s", msg.c_str());
 }
 
 template<typename T>
 void printScalar(T x, std::string name) {
     std::string msg = name + ": " + std::to_string(x) + "\n";
-    PetscPrintf(PETSC_COMM_WORLD, msg.c_str());
+    PetscPrintf(PETSC_COMM_WORLD, "%s", msg.c_str());
 }
 
 // err: RMS error; maxval: largest |interpolated value|; linf: largest absolute error

@@ -1,0 +1,60 @@
+# CLAIRE with CUDA 12.9, Open MPI (CUDA-aware), PETSc and nifticlib, for the GPU types in
+# GPU_VERSION (container/build.sh). Build from the root of the repository:
+#   apptainer build claire.sif container/claire.def
+# Run (see doc/README-INSTALL.md#container):
+#   apptainer exec --nv claire.sif claire --synthetic 0
+# The same steps as container/Dockerfile.
+
+Bootstrap: docker
+From: nvidia/cuda:12.9.1-devel-ubuntu24.04
+Stage: build
+
+%files
+    apps /opt/claire/src/apps
+    include /opt/claire/src/include
+    src /opt/claire/src/src
+    deps/makefile /opt/claire/src/deps/makefile
+    deps/3rdparty /opt/claire/src/deps/3rdparty
+    makefile /opt/claire/src/makefile
+    config.mk /opt/claire/src/config.mk
+    filelist.mk /opt/claire/src/filelist.mk
+    CITATION.cff /opt/claire/src/CITATION.cff
+    container/build.sh /opt/claire/src/container/build.sh
+
+%post
+    # the GPU types: GPU_VERSION in container/build.sh
+    bash /opt/claire/src/container/build.sh build
+
+
+Bootstrap: docker
+From: nvidia/cuda:12.9.1-runtime-ubuntu24.04
+Stage: final
+
+%files
+    container/build.sh /opt/claire/build.sh
+    doc/data /opt/claire/data
+    LICENSE /opt/claire/LICENSE
+
+%files from build
+    /opt/openmpi /opt/openmpi
+    /opt/claire/bin /opt/claire/bin
+    /opt/claire/deps/lib /opt/claire/deps/lib
+
+%post
+    # not in /tmp: Apptainer mounts a folder of the host there during %post
+    bash /opt/claire/build.sh runtime && rm /opt/claire/build.sh
+
+%environment
+    export PATH=/opt/claire/bin:/opt/openmpi/bin:$PATH
+    export LD_LIBRARY_PATH=/opt/claire/deps/lib:/opt/openmpi/lib:${LD_LIBRARY_PATH:-}
+
+%runscript
+    exec claire "$@"
+
+%help
+    CLAIRE: Constrained Large Deformation Diffeomorphic Image Registration (GPU)
+      apptainer exec --nv claire.sif claire --help
+      apptainer exec --nv claire.sif claire-tools --help
+      apptainer exec --nv claire.sif mpirun -n 2 claire ...   (several GPUs of one node)
+      srun -n 2 --mpi=pmi2 apptainer exec --nv claire.sif claire ...   (Slurm: always with srun)
+    Example images: /opt/claire/data. More: doc/README-INSTALL.md#container

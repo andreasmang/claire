@@ -23,6 +23,36 @@ Tested GPUs (12/2026, v0.09b and v0.09c, CUDA 12.9, GCC 12.4, OpenMPI 4.1.8; the
 
 The environment variables need to be sourced every time you log out of your computer or start a new bash (`source env_source.sh`). As an alternative, you can add the content of `env_source.sh` (for example) to your `.bashrc` or `.bash_profile`.
 
+### Container (Docker, Apptainer) <a name="container"></a>
+
+Instead of building the dependencies and CLAIRE, you can build a container image with [container/Dockerfile](https://github.com/andreasmang/claire/blob/gpu/container/Dockerfile) (Docker) or [container/claire.def](https://github.com/andreasmang/claire/blob/gpu/container/claire.def) (Apptainer or Singularity, which most clusters provide). The image contains `claire`, `claire-tools`, `claire-test` and `claire-benchmark` with CUDA 12.9, Open MPI 4.1.8 (CUDA-aware), PETSc 3.21 and nifticlib, built for the GPUs with compute capability 7.0 to 12.0 (V100, T4, A100, RTX A5000 and A6000, L40S, H100 and H200, B200, RTX PRO 6000 Blackwell), and the example images in `/opt/claire/data`. It needs an NVIDIA driver 535 or newer, and for Docker the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Build it from the root of the repository; no GPU is needed (about 15 minutes with 32 cores, 2.4 GB):
+
+```bash
+docker build -f container/Dockerfile -t claire .     # Docker
+apptainer build claire.sif container/claire.def      # Apptainer (on a cluster: in a job, not on a login node)
+```
+
+For fewer GPU types (a shorter build), give their compute capabilities: `docker build --build-arg GPU_VERSION=80,90 ...`, or for Apptainer, change `GPU_VERSION` in [container/build.sh](https://github.com/andreasmang/claire/blob/gpu/container/build.sh). Then run the programs in the container:
+
+```bash
+# Docker: the current folder is the working folder /data of the container
+docker run --rm --gpus all -v "$PWD":/data --user "$(id -u):$(id -g)" claire \
+    claire -mr brain01.nii.gz -mt brain02.nii.gz -x out/ --save deformed-template
+docker run --rm --gpus all --shm-size=1g claire mpirun -n 2 claire --synthetic 0 --grid-size 256   # 2 GPUs
+
+# Apptainer on a workstation (the current folder and your home folder are available in the container)
+apptainer exec --nv claire.sif claire -mr brain01.nii.gz -mt brain02.nii.gz -x out/ --save deformed-template
+apptainer exec --nv claire.sif mpirun -n 2 claire --synthetic 0 --grid-size 256                   # 2 GPUs
+
+# Apptainer with Slurm: start the programs with srun --mpi=pmi2, also on one GPU (one task per GPU)
+srun -n 1 --mpi=pmi2 apptainer exec --nv claire.sif claire -mr brain01.nii.gz -mt brain02.nii.gz -x out/
+srun -n 4 --mpi=pmi2 apptainer exec --nv claire.sif claire --synthetic 0 --grid-size 512           # 4 GPUs
+```
+
+With Slurm, a program started directly in a batch script, or with `srun` without `--mpi=pmi2`, stops when Open MPI starts ("The application appears to have been direct launched using srun, but OMPI was not built with SLURM's PMI support"); `--mpi=pmix` does not work with the Open MPI of the image if Slurm uses PMIx 5. Folders outside your home folder and the current folder may have to be made available with `-B`, e.g. `apptainer exec --nv -B /scratch claire.sif ...`. To check the image on your GPU, run the tests of the solver, e.g. `apptainer exec --nv claire.sif claire-test registration` (exit code 0: passed; more in [Running CLAIRE](README-RUNME.md#testing)).
+
+Tested (12/2026): the Apptainer image on V100, T4, A100, RTX A5000, L40S, H200 and RTX PRO 6000 Blackwell GPUs with Slurm (`srun --mpi=pmi2`; the unit tests, the command line tests and the example registration, with the same result as the native build), on 2 GPUs (`srun --mpi=pmi2 -n 2`, and `mpirun -n 2` in the container), and without Slurm, as on a workstation. The Docker image is built from the same steps (container/build.sh), but we have not run it on a GPU.
+
 ### Step by Step  <a name="stepbystep"></a>
 
 Next, we go over the steps outlined above step by step. Again, more details are provided [below](#verboseinstall).
@@ -133,7 +163,7 @@ The [makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile) has
 | BUILD_PETSC     | PETSc version to download and compile; `no` for none  | 3.21.0  | PETSc Version |
 | BUILD_NIFTI     | Download and build `niftilib`                         | yes     | yes, no       |
 | BUILD_PNETCDF   | Download and build `pnetcdf` (with netcdf and hdf5)   | no      | yes, no       |
-| GPU_VERSION     | compute capability of the GPU, passed to PETSc as `--with-cuda-arch`; if empty, PETSc detects the GPU (configure must then run on a GPU node) | | e.g. 70, 80, 89, 90 |
+| GPU_VERSION     | compute capability of the GPU, passed to PETSc as `--with-cuda-arch`; if empty, PETSc detects the GPU (configure must then run on a GPU node) | | e.g. 70, 80, 89, 90; several: 70,80,90 |
 | CUDA_DIR        | CUDA toolkit directory                                | `$CUDA_HOME`, else derived from `nvcc` | directory |
 | WITH_BATCH      | Option to build petsc on a batch system, e.g. slurm   | no      | yes, no       |
 | WITH_CUDA_MPI   | MPI is CUDA-aware; with `no`, `env_source.sh` sets the PETSc runtime option `-use_gpu_aware_mpi 0` (via `PETSC_OPTIONS`) | yes     | yes, no       |
@@ -191,7 +221,7 @@ The [makefile](https://github.com/andreasmang/claire/blob/gpu/makefile) also con
 | WITH_DEVELOP   | build CLAIRE additional development informations      | no      | yes; no       |
 | WITH_CUDA_MPI  | MPI is CUDA-aware: the ranks exchange their data (FFT, interpolation) in GPU memory; with `no`, through host memory (GPU build only) | yes     | yes, no       |
 | BUILD_TARGET   | target CPU architecture                               | X86     | X86; POWER9   |
-| GPU_VERSION    | compute capability of the GPU, e.g. 70, 80, 89, 90    |         | Compute Capability |
+| GPU_VERSION    | compute capability of the GPU, e.g. 70, 80, 89, 90; a comma-separated list (70,80,90) builds for several GPU types (use the same list for the dependencies) |         | Compute Capability |
 | CPP_VERSION    | C++ Standard to use                                   | c++14   | c++11; c++14  |
 | LD_FLAGS       | additional flags for the linker                       |         |               |
 | CXX_FLAGS      | additional flags for the C++ compiler                 |         |               |

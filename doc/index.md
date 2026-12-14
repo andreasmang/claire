@@ -83,6 +83,15 @@ CLAIRE computes a smooth, invertible deformation that maps a template image onto
 
     `GPU_VERSION` is the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S and 90 for H100. Tested with CUDA 12.9 on V100, T4, A100, RTX A5000, L40S, H200 and RTX PRO 6000 Blackwell (v0.09c). Run `source deps/env_source.sh` in every new shell. More in the [installation guide](README-INSTALL.md).
 
+    Or build a container image with Docker or Apptainer, which needs no MPI, PETSc or CUDA toolkit on your system:
+
+    ```bash
+    apptainer build claire.sif container/claire.def                 # or: docker build -f container/Dockerfile -t claire .
+    apptainer exec --nv claire.sif claire --synthetic 0
+    ```
+
+    More in the [installation guide](README-INSTALL.md#container) (several GPUs, Slurm, Docker).
+
 === "Register"
 
     Register a synthetic problem, then two brain images, and compute the determinant of the deformation gradient from the computed velocity:

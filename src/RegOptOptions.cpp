@@ -34,6 +34,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <string>
 
 #include "cuda_helper.hpp"
 
@@ -124,7 +125,16 @@ void PrintVersion(const std::string& program) {
 #ifdef REG_HAS_CUDA
     os << "build: GPU";
 #ifdef REG_GPU_VERSION
-    os << " (sm_" << TO_STR(REG_GPU_VERSION) << ")";
+    {   // GPU_VERSION, e.g. 80 -> (sm_80); a list (70,80 -> 70_80) -> (sm_70, sm_80)
+        std::string gv = TO_STR(REG_GPU_VERSION), list;
+        size_t start = 0, end;
+        do {
+            end = gv.find('_', start);
+            list += (start ? ", sm_" : "sm_") + gv.substr(start, end == std::string::npos ? end : end - start);
+            start = end + 1;
+        } while (end != std::string::npos);
+        os << " (" << list << ")";
+    }
 #endif
 #ifdef CUDART_VERSION
     os << ", CUDA " << CUDART_VERSION/1000 << "." << (CUDART_VERSION%1000)/10;

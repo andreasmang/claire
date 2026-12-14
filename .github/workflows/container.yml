@@ -1,0 +1,40 @@
+# Builds the Docker image (container/Dockerfile) and checks that the programs find all their
+# libraries in it (no GPU on GitHub's runners, so the programs are not run; the image is tested on
+# GPUs with Apptainer, container/claire.def, which runs the same container/build.sh). To keep the
+# build short, for one GPU type (GPU_VERSION=80) instead of all of them. The image is not pushed.
+name: container
+
+on:
+  push:
+    paths: [container/**, .dockerignore, deps/makefile, config.mk, makefile, .github/workflows/container.yml]
+  pull_request:
+    paths: [container/**, .dockerignore, deps/makefile, config.mk, makefile, .github/workflows/container.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: free disk space (the CUDA images need about 15 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: build the image
+        run: docker build -f container/Dockerfile --build-arg GPU_VERSION=80 -t claire .
+
+      - name: the programs find their libraries (libcuda comes from the driver at run time)
+        run: |
+          docker run --rm claire bash -c '
+            for p in claire claire-tools claire-test claire-benchmark mpirun; do
+              missing=$(ldd $(command -v $p) | grep "not found" | grep -v libcuda.so)
+              if [ -n "$missing" ]; then echo "$p: $missing"; exit 1; fi
+            done
+            ls /opt/claire/data; mpirun --version | head -1'
+          docker images claire

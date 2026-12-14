@@ -62,10 +62,13 @@ $(error GPU build only supports single precision)
 		CXXFLAGS += -DREG_DBG_CUDA
 		LDFLAGS += -lnvToolsExt
 	endif
+	# GPU_VERSION: one compute capability (e.g., 80), or a comma-separated list for several
+	# GPU types (e.g., 70,80,90; the container images), as for PETSc (deps/makefile)
 	ifdef GPU_VERSION
-		CXXFLAGS += -DREG_GPU_VERSION=$(GPU_VERSION)
-		NVCCFLAGS += -gencode arch=compute_$(GPU_VERSION),code=sm_$(GPU_VERSION)
-	endif 
+		comma := ,
+		CXXFLAGS += -DREG_GPU_VERSION=$(subst $(comma),_,$(GPU_VERSION))
+		NVCCFLAGS += $(foreach v,$(subst $(comma), ,$(GPU_VERSION)),-gencode arch=compute_$(v),code=sm_$(v))
+	endif
 else
 $(error This branch only supports GPU build)
 endif
@@ -97,7 +100,8 @@ ifeq ($(GIT_VERSION),)
 endif
 CXXFLAGS += -DGIT_VERSION=$(GIT_VERSION)
 
-CXXFLAGS += -Wall -Wno-unused-function -c -std=$(CPP_VERSION)
+# -Wformat-security: a message as the format string (a % in it); on by default in the GCC of Ubuntu
+CXXFLAGS += -Wall -Wformat-security -Wno-unused-function -c -std=$(CPP_VERSION)
 
 ifeq ($(WITH_DEBUG), yes)
 	CXXFLAGS += -g

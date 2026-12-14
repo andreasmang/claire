@@ -373,7 +373,7 @@ PetscErrorCode Msg(std::string msg) {
     msg = " "  + ss.str() + "\n";
 
     // display message
-    ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
+    ierr = PetscPrintf(PETSC_COMM_WORLD, "%s", msg.c_str()); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
 }
@@ -395,7 +395,7 @@ PetscErrorCode Msg(std::string msg) {
     msg = "\x001b[90m[ "  + ss.str() + "]\x1b[0m\n";
 
     // display message
-    ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
+    ierr = PetscPrintf(PETSC_COMM_WORLD, "%s", msg.c_str()); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
 }*/
@@ -444,10 +444,10 @@ PetscErrorCode DbgMsgCall(std::string msg, int line, const char *file, int level
 
     // display message
     if (sync) {
-      ierr = PetscSynchronizedPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
+      ierr = PetscSynchronizedPrintf(PETSC_COMM_WORLD, "%s", msg.c_str()); CHKERRQ(ierr);
       ierr =  PetscSynchronizedFlush(PETSC_COMM_WORLD, PETSC_STDOUT); CHKERRQ(ierr);
     } else {
-      ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
+      ierr = PetscPrintf(PETSC_COMM_WORLD, "%s", msg.c_str()); CHKERRQ(ierr);
     }
 
     //cudaPrintDeviceMemory();
@@ -473,7 +473,7 @@ PetscErrorCode WrngMsgCall(std::string msg, int line, const char* file) {
     msg = "\x1b[33m[ " + ss.str() + "]\x1b[0m\n";
 
     // display error
-    ierr = PetscPrintf(PETSC_COMM_WORLD, msg.c_str()); CHKERRQ(ierr);
+    ierr = PetscPrintf(PETSC_COMM_WORLD, "%s", msg.c_str()); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
 }
@@ -529,7 +529,7 @@ PetscErrorCode ThrowErrorMsg(std::string msg, int line, const char *file) {
     ss2 << basename(file) << ":" << line;
     ss << std::setw(98-ss2.str().size()) << std::left << msg << std::right << ss2.str();
     std::string errmsg = "\x1b[31mERROR: " + ss.str() + "\x1b[0m";
-    ierr = PetscError(PETSC_COMM_WORLD, __LINE__, PETSC_FUNCTION_NAME, __FILE__, 1, PETSC_ERROR_INITIAL, errmsg.c_str()); CHKERRQ(ierr);
+    ierr = PetscError(PETSC_COMM_WORLD, __LINE__, PETSC_FUNCTION_NAME, __FILE__, 1, PETSC_ERROR_INITIAL, "%s", errmsg.c_str()); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
 }
