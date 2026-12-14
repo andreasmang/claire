@@ -32,7 +32,7 @@ cd deps && make GPU_VERSION=80 && source env_source.sh && cd ..   # PETSc, NIfTI
 make -j 8 GPU_VERSION=80                                          # bin/claire, bin/claire-tools
 ```
 
-`GPU_VERSION` is the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S and 90 for H100. Run `source deps/env_source.sh` in every new shell. On clusters with Slurm, build and run on a GPU node and start the programs with `srun` (see the [installation guide](doc/README-INSTALL.md); a batch job for several GPUs: [doc/examples/claire-slurm.sbatch](doc/examples/claire-slurm.sbatch)).
+`GPU_VERSION` is the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S and 90 for H100. Tested with CUDA 12.9 on V100, T4, A100, RTX A5000, L40S, H200 and RTX PRO 6000 Blackwell (v0.09c). Run `source deps/env_source.sh` in every new shell. On clusters with Slurm, build and run on a GPU node and start the programs with `srun` (see the [installation guide](doc/README-INSTALL.md); a batch job for several GPUs: [doc/examples/claire-slurm.sbatch](doc/examples/claire-slurm.sbatch)).
 
 Register a synthetic problem, then two brain images (in [doc/data](doc/data)), and compute the determinant of the deformation gradient from the computed velocity:
 

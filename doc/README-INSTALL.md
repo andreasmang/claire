@@ -70,6 +70,7 @@ In this section we provide a more detailed description of the installation proce
 
 |Test   | Compiler  | MPI            | CUDA | PETSc  | CPU    | GPU   | System       |
 |---    |---------- |-----           |------|------- |---     |---    |---           |
+|v0.09c (12/2026)| GCC 12.4  | OpenMPI 4.1.8  | 12.9 | 3.21.0 | x86_64 | GV100, TU104, GA100, GA102, AD102, GH100, GB202 (V100, T4, A100, RTX A5000, L40S, H200, RTX PRO 6000 Blackwell) | Rocky Linux 9.6 (Tufts HPC) |
 |11/2026| GCC 12.4  | OpenMPI 4.1.8  | 12.9 | 3.21.0 | x86_64 | GA100 | Rocky Linux 9.6 (Tufts HPC) |
 |b5213fa| GCC 9.3   | OpenMPI 4.0.3  | 11.0 | 3.14.2 | x86_64 | GA102 | Ubuntu 20.04 |
 |6f40316| GCC 9.3   | OpenMPI 4.0.3  | 11.1 | 3.14.2 | x86_64 | GK110 | Ubuntu 20.04 |
@@ -313,12 +314,15 @@ srun --overlap -n 1 --mpi=pmix ./bin/claire --synthetic 0 --grid-size 128
 
 GPU types on the cluster and the matching `GPU_VERSION` (build the dependencies and CLAIRE for the GPU you run on):
 
-| GPU (`--gres=gpu:<type>:1`) | GPU_VERSION |
-| ---                         | ---         |
-| `a100`                      | 80          |
-| `l40`, `l40s`               | 89          |
-| `h100`, `h200`              | 90          |
-| `rtx_pro_6000`              | 120         |
+| GPU (`--gres=gpu:<type>:1`) | GPU_VERSION | tested (v0.09c) |
+| ---                         | ---         | ---             |
+| `v100`                      | 70          | yes             |
+| `t4`                        | 75          | yes             |
+| `a100`                      | 80          | yes             |
+| `rtx_a5000`                 | 86          | yes             |
+| `l40`, `l40s`               | 89          | `l40s`          |
+| `h100`, `h200`              | 90          | `h200`          |
+| `rtx_pro_6000`              | 120         | yes             |
 
 
 

@@ -81,7 +81,7 @@ CLAIRE computes a smooth, invertible deformation that maps a template image onto
     make -j 8 GPU_VERSION=80                                          # bin/claire, bin/claire-tools
     ```
 
-    `GPU_VERSION` is the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S and 90 for H100. Run `source deps/env_source.sh` in every new shell. More in the [installation guide](README-INSTALL.md).
+    `GPU_VERSION` is the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S and 90 for H100. Tested with CUDA 12.9 on V100, T4, A100, RTX A5000, L40S, H200 and RTX PRO 6000 Blackwell (v0.09c). Run `source deps/env_source.sh` in every new shell. More in the [installation guide](README-INSTALL.md).
 
 === "Register"
 
