@@ -32,9 +32,10 @@ jobs:
       - name: the programs find their libraries (libcuda comes from the driver at run time)
         run: |
           docker run --rm claire bash -c '
-            for p in claire claire-tools claire-test claire-benchmark mpirun; do
-              missing=$(ldd $(command -v $p) | grep "not found" | grep -v libcuda.so)
+            for p in claire claire-tools claire-test claire-benchmark mpirun /opt/claire/lib/_pyclaire.so; do
+              missing=$(ldd $(command -v $p || echo $p) | grep "not found" | grep -v libcuda.so)
               if [ -n "$missing" ]; then echo "$p: $missing"; exit 1; fi
             done
-            ls /opt/claire/data; mpirun --version | head -1'
+            ls /opt/claire/data /opt/claire/lib/pyclaire.py; mpirun --version | head -1
+            python3 -c "import numpy; print(\"NumPy\", numpy.__version__)"'
           docker images claire

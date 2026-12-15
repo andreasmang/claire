@@ -2,7 +2,9 @@
 BUILD_PETSC   = 3.21.0
 # the CLAIRE makefile builds with nifti by default (WITH_NIFTI = yes)
 BUILD_NIFTI   = yes
+# PnetCDF (parallel IO of NetCDF files, *.nc; WITH_PNETCDF=yes in the CLAIRE makefile): no or yes
 BUILD_PNETCDF = no
+PNETCDF_VERSION = 1.15.1
 BUILD_ACCFFT  = no
 
 BUILD_GPU     = yes
@@ -64,13 +66,11 @@ NIFTI_OPTIONS += -DCMAKE_C_COMPILER=$(CC)
 NIFTI_OPTIONS += -Wno-dev
 NIFTI_OPTIONS += -DBUILD_SHARED_LIBS:BOOL=ON
 
+# the classic NetCDF formats (CDF-1, -2, -5), which CLAIRE writes; not NetCDF-4 (HDF5) files
 PNETCDF_OPTIONS += --disable-fortran
-PNETCDF_OPTIONS += --enable-netcdf4
-PNETCDF_OPTIONS += --with-netcdf4=$(BUILD_DIR)
-
-NETCDF_OPTIONS += --disable-shared
-
-CURL_OPTIONS += --enable-ldap
+PNETCDF_OPTIONS += --disable-cxx
+PNETCDF_OPTIONS += --enable-shared
+PNETCDF_OPTIONS += MPICC=$(MPICC)
 
 
 ifeq ($(BUILD_GPU), yes)
@@ -196,100 +196,27 @@ nifticlib-2.0.0.tar.gz:
 	wget http://downloads.sourceforge.net/project/niftilib/nifticlib/nifticlib_2_0_0/nifticlib-2.0.0.tar.gz
 	@echo "================================================================================"
 
-pnetcdf: pnetcdf-1.12.2.tar.gz netcdf
+pnetcdf: pnetcdf-$(PNETCDF_VERSION).tar.gz
 	@echo "================================================================================"
-	@echo "building PNETCDF"
+	@echo "building PnetCDF $(PNETCDF_VERSION)"
 	@echo "configure with: $(PNETCDF_OPTIONS)"
 	@echo "================================================================================"
 	cd $(BASE_DIR)
 	rm -rf $(BUILD_DIR)/src/pnetcdf
 	mkdir -p $(BUILD_DIR)/src/pnetcdf
-	tar -xzf pnetcdf-1.12.2.tar.gz -C $(BUILD_DIR)/src/pnetcdf --strip-components=1
+	tar -xzf pnetcdf-$(PNETCDF_VERSION).tar.gz -C $(BUILD_DIR)/src/pnetcdf --strip-components=1
 	@echo "================================================================================"
 	cd $(BUILD_DIR)/src/pnetcdf; ./configure --prefix=$(BUILD_DIR) $(PNETCDF_OPTIONS)
 	@echo "================================================================================"
-	cd $(BUILD_DIR)/src/pnetcdf; make -j && make install
+	cd $(BUILD_DIR)/src/pnetcdf; make -j 8 && make install
 	@echo "================================================================================"
 	@echo "export PNETCDF_DIR=$(BUILD_DIR)" >> env_source.sh
 
-pnetcdf-1.12.2.tar.gz:
+pnetcdf-$(PNETCDF_VERSION).tar.gz:
 	@echo "================================================================================"
-	@echo "download PNETCDF Lib"
+	@echo "download PnetCDF $(PNETCDF_VERSION)"
 	cd $(BASE_DIR)
-	wget https://parallel-netcdf.github.io/Release/pnetcdf-1.12.2.tar.gz
+	wget https://parallel-netcdf.github.io/Release/pnetcdf-$(PNETCDF_VERSION).tar.gz
 	@echo "================================================================================"
-
-netcdf: netcdf-c-4.8.0.tar.gz hdf5
-	@echo "================================================================================"
-	@echo "building NETCDF-C"
-	@echo "configure with: $(NETCDF_OPTIONS)"
-	@echo "================================================================================"
-	cd $(BASE_DIR)
-	rm -rf $(BUILD_DIR)/src/netcdf
-	mkdir -p $(BUILD_DIR)/src/netcdf
-	tar -xzf netcdf-c-4.8.0.tar.gz -C $(BUILD_DIR)/src/netcdf --strip-components=1
-	@echo "================================================================================"
-	cd $(BUILD_DIR)/src/netcdf; ./configure --prefix=$(BUILD_DIR) $(NETCDF_OPTIONS) LDFLAGS=-L$(BUILD_DIR)/lib CPPFLAGS=-I$(BUILD_DIR)/include LIBS=-ldl CC=$(CC)
-	@echo "================================================================================"
-	cd $(BUILD_DIR)/src/netcdf; make -j8; make install
-	@echo "================================================================================"
-	@echo "export NETCDF_DIR=$(BUILD_DIR)" >> env_source.sh
-	
-netcdf-c-4.8.0.tar.gz:
-	@echo "================================================================================"
-	@echo "download NETCDF-C Lib"
-	cd $(BASE_DIR)
-	wget https://www.unidata.ucar.edu/downloads/netcdf/ftp/netcdf-c-4.8.0.tar.gz
-	@echo "================================================================================"
-	
-hdf5: CMake-hdf5-1.8.22.tar.gz curl
-	@echo "================================================================================"
-	@echo "building HDF5"
-	@echo "configure with: $(HDF5_OPTIONS)"
-	@echo "================================================================================"
-	cd $(BASE_DIR)
-	rm -rf $(BUILD_DIR)/src/hdf5
-	mkdir -p $(BUILD_DIR)/src/hdf5
-	tar -xzf CMake-hdf5-1.8.22.tar.gz -C $(BUILD_DIR)/src/hdf5/ --strip-components=2
-	@echo "================================================================================"
-	cd $(BUILD_DIR)/src/hdf5/; ctest -S HDF5config.cmake,BUILD_GENERATOR=Unix,INSTALLDIR=$(BUILD_DIR),MPI=true -C Release -V -O hdf5.log
-	@echo "================================================================================"
-	cd $(BUILD_DIR)/src/hdf5/build; make install
-	cd $(BUILD_DIR)/src/hdf5/build/ZLIB-prefix/src/ZLIB-build; make install
-	cd $(BUILD_DIR)/src/hdf5/build/SZIP-prefix/src/SZIP-build; make install
-	@echo "================================================================================"
-	@echo "export HDF5_DIR=$(BUILD_DIR)" >> env_source.sh
-	
-CMake-hdf5-1.8.22.tar.gz:
-	@echo "================================================================================"
-	@echo "download HDF5 Lib"
-	cd $(BASE_DIR)
-	wget https://support.hdfgroup.org/ftp/HDF5/releases/hdf5-1.8/hdf5-1.8.22/src/CMake-hdf5-1.8.22.tar.gz
-	@echo "================================================================================"
-	
-curl: curl-7.76.1.tar.gz
-	@echo "================================================================================"
-	@echo "building CURL"
-	@echo "configure with: $(CURL_OPTIONS)"
-	@echo "================================================================================"
-	cd $(BASE_DIR)
-	rm -rf $(BUILD_DIR)/src/curl
-	mkdir -p $(BUILD_DIR)/src/curl
-	tar -xzf curl-7.76.1.tar.gz -C $(BUILD_DIR)/src/curl --strip-components=1
-	@echo "================================================================================"
-	cd $(BUILD_DIR)/src/curl; ./configure --prefix=$(BUILD_DIR) $(CURL_OPTIONS)
-	@echo "================================================================================"
-	cd $(BUILD_DIR)/src/curl; make -j
-	cd $(BUILD_DIR)/src/curl; make install
-	@echo "================================================================================"
-	@echo "export CURL_DIR=$(BUILD_DIR)" >> env_source.sh
-	
-curl-7.76.1.tar.gz:
-	@echo "================================================================================"
-	@echo "download CURL Lib"
-	cd $(BASE_DIR)
-	wget https://curl.se/download/curl-7.76.1.tar.gz
-	@echo "================================================================================"
-	
 
 .PHONY: config

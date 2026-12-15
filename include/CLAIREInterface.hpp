@@ -77,6 +77,13 @@ class CLAIREInterface {
     PetscErrorCode SolveForwardProblem(Vec, Vec);
     PetscErrorCode SolveAdjointProblem(Vec, Vec);
 
+    // the normalization of the template image in the solver (Normalize: x -> (x - shift)/scale for
+    // each component; empty without rescaling): pyclaire returns its images in the units of the input
+    void GetNormalizationT(std::vector<ScalarType>& shift, std::vector<ScalarType>& scale) const {
+        shift = this->m_ShiftT;
+        scale = this->m_ScaleT;
+    }
+
  private:
     PetscErrorCode Initialize();
     PetscErrorCode ClearMemory();

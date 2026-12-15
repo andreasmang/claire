@@ -1786,73 +1786,83 @@ PetscErrorCode ReadWriteReg::WriteBIN(Vec x) {
 
 
 /********************************************************************
- * @brief write netcdf to file
+ * @brief read a netcdf file
  *******************************************************************/
 #ifdef REG_HAS_PNETCDF
-
 PetscErrorCode ReadWriteReg::ReadNC(Vec* x) {
+    // a NetCDF file as WriteNC writes it: the 3D variable "data" (of any numeric type), its
+    // dimensions in the order of CLAIRE's memory (the first varies slowest), named z, y, x as the
+    // axes of the NIfTI file (CLAIRE <= v0.09d named them x, y, z); the names are not used here.
+    // Errors in the file: a message and exit code 2 on every rank (the calls are collective)
     PetscErrorCode ierr = 0;
-    int rank, ncerr, fileid, ndims, nvars, ngatts, unlimited, varid[1], dimid[3];
-    IntType nl, ng;
+    int ncerr, fileid, varid, ndims, dimid[3];
+    IntType nl, nx[3];
+    MPI_Offset len, istart[3], isize[3];
     ScalarType *p_x = NULL;
-    MPI_Offset istart[3], isize[3];
-    MPI_Offset nx[3];
+    std::string file;
+    std::stringstream ss;
     PetscFunctionBegin;
 
-    MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
-    
-    // open file
-    ncerr = ncmpi_open(PETSC_COMM_WORLD,this->m_FileName.c_str(), NC_NOWRITE, MPI_INFO_NULL, &fileid);
-    ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    
-    // get dimension ids 
-    ncerr = ncmpi_inq_dimid(fileid, "x", &dimid[0]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    ncerr = ncmpi_inq_dimid(fileid, "y", &dimid[1]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    ncerr = ncmpi_inq_dimid(fileid, "z", &dimid[2]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-  
-    // get global dimension lengths
-    ncerr = ncmpi_inq_dimlen(fileid, dimid[0], &nx[0]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    ncerr = ncmpi_inq_dimlen(fileid, dimid[1], &nx[1]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    ncerr = ncmpi_inq_dimlen(fileid, dimid[2], &nx[2]); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    
-    // assign to options
-    for (int i=0; i<3; ++i) {
-      this->m_Opt->m_Domain.nx[i] = nx[i];
+    ierr = GetFileName(file, this->m_FileName); CHKERRQ(ierr);
+
+    ncerr = ncmpi_open(PETSC_COMM_WORLD, this->m_FileName.c_str(), NC_NOWRITE, MPI_INFO_NULL, &fileid);
+    if (ncerr != NC_NOERR) {
+        ierr = CommandLineError("could not read the image " + this->m_FileName + " (not a NetCDF file? "
+                                + ncmpi_strerror(ncerr) + ")"); CHKERRQ(ierr);
+    }
+    if (ncmpi_inq_varid(fileid, "data", &varid) != NC_NOERR) {
+        ierr = CommandLineError("the NetCDF file " + this->m_FileName + " has no variable \"data\" "
+                                "(CLAIRE reads the 3D variable \"data\", as it writes it)"); CHKERRQ(ierr);
+    }
+    ncerr = ncmpi_inq_varndims(fileid, varid, &ndims); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    if (ndims != 3) {
+        ierr = CommandLineError("the variable \"data\" of the NetCDF file " + this->m_FileName + " is not 3D ("
+                                + std::to_string(ndims) + " dimensions)"); CHKERRQ(ierr);
+    }
+    ncerr = ncmpi_inq_vardimid(fileid, varid, dimid); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    for (int i = 0; i < 3; ++i) {
+        ncerr = ncmpi_inq_dimlen(fileid, dimid[i], &len); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+        nx[i] = static_cast<IntType>(len);
     }
 
-    // Setup the problem dimensions
+    // all images on the same grid (as for NIfTI files; the sizes in the order x, y, z)
+    if (this->m_nx[0] == -1 && this->m_nx[1] == -1 && this->m_nx[2] == -1) {
+        for (int i = 0; i < 3; ++i) this->m_nx[i] = nx[i];
+    } else if (this->m_nx[0] != nx[0] || this->m_nx[1] != nx[1] || this->m_nx[2] != nx[2]) {
+        ss << "the input images have different grid sizes (" << file << ": " << nx[2] << "x" << nx[1] << "x"
+           << nx[0] << ", before: " << this->m_nx[2] << "x" << this->m_nx[1] << "x" << this->m_nx[0]
+           << "); register them affinely to the same grid first";
+        ierr = CommandLineError(ss.str()); CHKERRQ(ierr);
+    }
+
     if (!this->m_Opt->m_SetupDone) {
+        for (int i = 0; i < 3; ++i) this->m_Opt->m_Domain.nx[i] = nx[i];
         ierr = this->m_Opt->DoSetup(); CHKERRQ(ierr);
+    } else if (this->m_Opt->m_Domain.nx[0] != nx[0] || this->m_Opt->m_Domain.nx[1] != nx[1]
+               || this->m_Opt->m_Domain.nx[2] != nx[2]) {
+        ss << "the image " << file << " (" << nx[2] << "x" << nx[1] << "x" << nx[0] << ") is not on the grid of "
+           << "the problem (" << this->m_Opt->m_Domain.nx[2] << "x" << this->m_Opt->m_Domain.nx[1] << "x"
+           << this->m_Opt->m_Domain.nx[0] << ")";
+        ierr = CommandLineError(ss.str()); CHKERRQ(ierr);
     }
 
     nl = this->m_Opt->m_Domain.nl;
-    ng = this->m_Opt->m_Domain.ng;
-
     if (*x == NULL) {
-      // a vector of the solver's type (see the reader for several files)
-      ierr = VecCreate(*x, nl, ng); CHKERRQ(ierr);
+        // a vector of the solver's type (see the reader for several files)
+        ierr = VecCreate(*x, nl, this->m_Opt->m_Domain.ng); CHKERRQ(ierr);
     }
 
-    // query info about field named "data"
-    ncerr = ncmpi_inq(fileid, &ndims, &nvars, &ngatts, &unlimited);
+    // each rank reads its part of the grid (collective; converted to ScalarType by PnetCDF)
+    for (int i = 0; i < 3; ++i) {
+        istart[i] = static_cast<MPI_Offset>(this->m_Opt->m_Domain.istart[i]);
+        isize[i] = static_cast<MPI_Offset>(this->m_Opt->m_Domain.isize[i]);
+    }
+    ierr = VecGetArrayWrite(*x, &p_x); CHKERRQ(ierr);
+    ncerr = ncmpi_get_vara_all(fileid, varid, istart, isize, p_x, static_cast<MPI_Offset>(nl), MPIU_SCALAR);
     ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    ncerr = ncmpi_inq_varid(fileid, "data", &varid[0]);
-    ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    ierr = VecRestoreArrayWrite(*x, &p_x); CHKERRQ(ierr);
 
-    istart[0] = this->m_Opt->m_Domain.istart[0];
-    istart[1] = this->m_Opt->m_Domain.istart[1];
-    istart[2] = this->m_Opt->m_Domain.istart[2];
-
-    isize[0] = this->m_Opt->m_Domain.isize[0];
-    isize[1] = this->m_Opt->m_Domain.isize[1];
-    isize[2] = this->m_Opt->m_Domain.isize[2];
-
-    ierr = VecGetArray(*x, &p_x); CHKERRQ(ierr);
-    ncerr = ncmpi_get_vara_all(fileid, varid[0], istart, isize, p_x, nl, MPIU_SCALAR);
-    ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    ierr = VecRestoreArray(*x, &p_x); CHKERRQ(ierr);
-    
-    ncerr=ncmpi_close(fileid);
+    ncerr = ncmpi_close(fileid); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
 }
@@ -1866,79 +1876,54 @@ PetscErrorCode ReadWriteReg::ReadNC(Vec* x) {
  *******************************************************************/
 #ifdef REG_HAS_PNETCDF
 PetscErrorCode ReadWriteReg::WriteNC(Vec x) {
+    // the 3D variable "data" (float in the single precision build), its dimensions in the order of
+    // CLAIRE's memory, named z, y, x as the axes of the NIfTI file; each rank writes its part
     PetscErrorCode ierr = 0;
-    int ncerr, mode, dims[3], varid[1], nx[3], iscdf5, fileid;
-    int nl;
-    MPI_Offset istart[3], isize[3];
-    MPI_Comm c_comm;
-    ScalarType *p_x = NULL;
-    bool usecdf5 = false;   // CDF-5 is mandatory for large files (>= 2x10^9 cells)
-
+    int ncerr, mode, dims[3], varid, iscdf5, fileid;
+    MPI_Offset nl, istart[3], isize[3];
+    const ScalarType *p_x = NULL;
     PetscFunctionBegin;
 
     ierr = Assert(x != NULL, "null pointer"); CHKERRQ(ierr);
 
-    // file creation mode
-    mode=NC_CLOBBER;
-    if (usecdf5) {
-        mode = NC_CLOBBER | NC_64BIT_DATA;
-    } else {
-        mode = NC_CLOBBER | NC_64BIT_OFFSET;
+    // CDF-2 (64-bit offsets; read by any NetCDF library) if the variable fits (less than 4 GiB),
+    // else CDF-5 (64-bit data, e.g., 1024^3 floats; read by NetCDF >= 4.4); previously always CDF-2
+    const double bytes = static_cast<double>(this->m_Opt->m_Domain.ng)*sizeof(ScalarType);
+    const bool usecdf5 = bytes > 4294967292.0;
+    mode = NC_CLOBBER | (usecdf5 ? NC_64BIT_DATA : NC_64BIT_OFFSET);
+
+    ncerr = ncmpi_create(this->m_Opt->m_Domain.mpicomm, this->m_FileName.c_str(), mode, MPI_INFO_NULL, &fileid);
+    ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+
+    const char* names[3] = {"z", "y", "x"};
+    for (int i = 0; i < 3; ++i) {
+        ncerr = ncmpi_def_dim(fileid, names[i], static_cast<MPI_Offset>(this->m_Opt->m_Domain.nx[i]), &dims[i]);
+        ierr = NCERRQ(ncerr); CHKERRQ(ierr);
     }
-
-    c_comm = this->m_Opt->m_Domain.mpicomm;
-
-    // create netcdf file
-    ncerr = ncmpi_create(c_comm, this->m_FileName.c_str(), mode, MPI_INFO_NULL, &fileid);
-    ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-
-    nx[0] = static_cast<int>(this->m_Opt->m_Domain.nx[0]);
-    nx[1] = static_cast<int>(this->m_Opt->m_Domain.nx[1]);
-    nx[2] = static_cast<int>(this->m_Opt->m_Domain.nx[2]);
-    nl = static_cast<int>(this->m_Opt->m_Domain.nl);
-
-    // set size
-    ncerr = ncmpi_def_dim(fileid, "x", nx[0], &dims[0]);
-    ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    ncerr = ncmpi_def_dim(fileid, "y", nx[1], &dims[1]);
-    ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    ncerr = ncmpi_def_dim(fileid, "z", nx[2], &dims[2]);
-    ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-
-    // define name for output field
 #if defined(PETSC_USE_REAL_SINGLE)
-    ncerr = ncmpi_def_var(fileid, "data", NC_FLOAT, 3, dims, &varid[0]);
+    ncerr = ncmpi_def_var(fileid, "data", NC_FLOAT, 3, dims, &varid);
 #else
-    ncerr = ncmpi_def_var(fileid, "data", NC_DOUBLE, 3, dims, &varid[0]);
+    ncerr = ncmpi_def_var(fileid, "data", NC_DOUBLE, 3, dims, &varid);
 #endif
     ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-
     iscdf5 = usecdf5 ? 1 : 0;
     ncerr = ncmpi_put_att_int(fileid, NC_GLOBAL, "CDF-5 mode", NC_INT, 1, &iscdf5);
     ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    ncerr = ncmpi_enddef(fileid);
-    ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    ncerr = ncmpi_enddef(fileid); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
 
-    // get local sizes
-    istart[0] = static_cast<MPI_Offset>(this->m_Opt->m_Domain.istart[0]);
-    istart[1] = static_cast<MPI_Offset>(this->m_Opt->m_Domain.istart[1]);
-    istart[2] = static_cast<MPI_Offset>(this->m_Opt->m_Domain.istart[2]);
-
-    isize[0] = static_cast<MPI_Offset>(this->m_Opt->m_Domain.isize[0]);
-    isize[1] = static_cast<MPI_Offset>(this->m_Opt->m_Domain.isize[1]);
-    isize[2] = static_cast<MPI_Offset>(this->m_Opt->m_Domain.isize[2]);
-
+    for (int i = 0; i < 3; ++i) {
+        istart[i] = static_cast<MPI_Offset>(this->m_Opt->m_Domain.istart[i]);
+        isize[i] = static_cast<MPI_Offset>(this->m_Opt->m_Domain.isize[i]);
+    }
+    nl = static_cast<MPI_Offset>(this->m_Opt->m_Domain.nl);
     ierr = Assert(nl == isize[0]*isize[1]*isize[2], "size error"); CHKERRQ(ierr);
 
-    // write data to file
-    ierr = VecGetArray(x, &p_x); CHKERRQ(ierr);
-    ncerr = ncmpi_put_vara_all(fileid, varid[0], istart, isize, p_x, nl, MPIU_SCALAR);
+    ierr = VecGetArrayRead(x, &p_x); CHKERRQ(ierr);
+    ncerr = ncmpi_put_vara_all(fileid, varid, istart, isize, p_x, nl, MPIU_SCALAR);
     ierr = NCERRQ(ncerr); CHKERRQ(ierr);
-    ierr = VecRestoreArray(x, &p_x); CHKERRQ(ierr);
+    ierr = VecRestoreArrayRead(x, &p_x); CHKERRQ(ierr);
 
-    // close file
-    ncerr = ncmpi_close(fileid);
-    ierr = NCERRQ(ncerr); CHKERRQ(ierr);
+    ncerr = ncmpi_close(fileid); ierr = NCERRQ(ncerr); CHKERRQ(ierr);
 
     PetscFunctionReturn(ierr);
 }

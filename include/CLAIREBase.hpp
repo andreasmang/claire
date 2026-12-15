@@ -129,6 +129,9 @@ class CLAIREBase : public OptimizationProblem {
     /*! compute deformation map */
     PetscErrorCode ComputeDeformationMaps(bool write2file = false);
 
+    /*! the deformation map y for the current velocity (pyclaire) */
+    PetscErrorCode ComputeDeformationMap(VecField*);
+
     /*! compute synthetic test problem */
     PetscErrorCode SetupSyntheticProb(Vec&, Vec&, VecField(*)=nullptr);
 

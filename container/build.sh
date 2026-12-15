@@ -2,13 +2,14 @@
 # Builds CLAIRE in a container image; run by container/Dockerfile and container/claire.def.
 #
 #   build.sh build    in nvidia/cuda:<version>-devel-<os>, with the sources in /opt/claire/src:
-#                     Open MPI (CUDA-aware), PETSc, nifticlib and CLAIRE for the GPU types in
-#                     GPU_VERSION; installs them in /opt/openmpi, /opt/claire/bin and /opt/claire/deps/lib
+#                     Open MPI (CUDA-aware), PETSc, nifticlib, PnetCDF and CLAIRE (with pyclaire) for the
+#                     GPU types in GPU_VERSION; installs them in /opt/openmpi, /opt/claire/bin,
+#                     /opt/claire/lib (libclaire.so, pyclaire) and /opt/claire/deps/lib
 #   build.sh runtime  in nvidia/cuda:<version>-runtime-<os>, after /opt was copied from the
 #                     build stage: the system libraries the programs need
 #
 # The same versions as the tested installation (doc/README-INSTALL.md): GCC 12, Open MPI 4.1.8
-# (CUDA-aware), PETSc 3.21.0 and nifticlib 2.0.0 (deps/makefile).
+# (CUDA-aware), PETSc 3.21.0, nifticlib 2.0.0 and PnetCDF 1.15.1 (deps/makefile).
 set -euo pipefail
 
 # compute capabilities: V100 (70), T4 (75), A100 (80), RTX A5000 and A6000 (86), L40S (89),
@@ -23,7 +24,7 @@ build)
   # the environment of the image is not set in every builder (e.g., %post of Apptainer)
   export PATH=/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}
   apt-get update
-  apt-get install -y --no-install-recommends gcc-12 g++-12 make cmake python3 wget ca-certificates bzip2 zlib1g-dev \
+  apt-get install -y --no-install-recommends gcc-12 g++-12 make cmake m4 python3 python3-dev python3-numpy swig wget ca-certificates bzip2 zlib1g-dev \
       libpmi2-0-dev
   rm -rf /var/lib/apt/lists/*
 
@@ -43,22 +44,26 @@ build)
   cd /tmp && rm -rf openmpi-$OPENMPI_VERSION openmpi-$OPENMPI_VERSION.tar.bz2
   export PATH=/opt/openmpi/bin:$PATH
 
-  # PETSc and nifticlib (without a GPU: GPU_VERSION is given, so PETSc does not detect it)
+  # PETSc, nifticlib and PnetCDF (without a GPU: GPU_VERSION is given, so PETSc does not detect it)
   cd /opt/claire/src/deps
-  make GPU_VERSION="$GPU_VERSION" BUILD_DIR=/opt/claire/deps
+  make GPU_VERSION="$GPU_VERSION" BUILD_DIR=/opt/claire/deps BUILD_PNETCDF=yes
   source env_source.sh
   rm -rf /opt/claire/deps/src /opt/claire/src/deps/*.tar.gz
 
-  # CLAIRE, with the unit tests (claire-test); the programs contain the library of CLAIRE
+  # CLAIRE, with the unit tests (claire-test) and pyclaire (BUILD_PYTHON: the programs and
+  # pyclaire use lib/libclaire.so, found through LD_LIBRARY_PATH in the image)
   cd /opt/claire/src
-  make -j "$JOBS" GPU_VERSION="$GPU_VERSION" BUILD_TEST=yes
-  mkdir -p /opt/claire/bin
+  make -j "$JOBS" GPU_VERSION="$GPU_VERSION" BUILD_TEST=yes WITH_PNETCDF=yes BUILD_PYTHON=yes
+  mkdir -p /opt/claire/bin /opt/claire/lib
   cp bin/claire bin/claire-tools bin/claire-test bin/claire-benchmark /opt/claire/bin/
+  cp lib/libclaire.so lib/_pyclaire.so lib/pyclaire.py /opt/claire/lib/
   ;;
 runtime)
-  # libpmi2-0: srun --mpi=pmi2; openssh-client: mpirun starts only if it finds ssh (also on one node)
+  # libpmi2-0: srun --mpi=pmi2; openssh-client: mpirun starts only if it finds ssh (also on one node);
+  # python3-numpy: pyclaire (the same NumPy as in the build stage); python3-nibabel: NIfTI files in
+  # Python (doc/examples/pyclaire01.py)
   apt-get update
-  apt-get install -y --no-install-recommends libgomp1 libpmi2-0 openssh-client
+  apt-get install -y --no-install-recommends libgomp1 libpmi2-0 openssh-client python3 python3-numpy python3-nibabel
   rm -rf /var/lib/apt/lists/*
   ;;
 *)

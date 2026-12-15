@@ -1,8 +1,9 @@
 # CLAIRE
 
 [![tests](https://github.com/andreasmang/claire/actions/workflows/option-table.yml/badge.svg)](https://github.com/andreasmang/claire/actions/workflows/option-table.yml)
-[![arXiv](https://img.shields.io/badge/arXiv-1808.04487-red)](https://arxiv.org/abs/1808.04487)
+[![DOI](https://img.shields.io/badge/DOI-10.1137%2F18M1207818-blue)](https://doi.org/10.1137/18M1207818)
 [![JOSS](https://joss.theoj.org/papers/d4af0a15946fd2161935be018820243b/status.svg)](https://joss.theoj.org/papers/d4af0a15946fd2161935be018820243b)
+[![DOI](https://img.shields.io/badge/DOI-10.1007%2F978--3--031--66497--7__8-blue)](https://doi.org/10.1007/978-3-031-66497-7_8)
 [![license](https://img.shields.io/badge/license-GPL-blue)](LICENSE)
 
 **CLAIRE** (*Constrained Large Deformation Diffeomorphic Image Registration*) registers 3D images. It computes a smooth, invertible deformation that maps a template image onto a reference image. The deformation is defined by a velocity field, which CLAIRE finds by solving a PDE-constrained optimization problem with a Gauss-Newton-Krylov method. CLAIRE runs on one or several GPUs (CUDA and MPI) and scales to large images on many GPUs.
@@ -18,8 +19,9 @@
 * Regularization by H1, H2 or H3 (semi)norms of the velocity; by default H1 with a penalty on div(v).
 * Distance measures: squared L2 distance, normalized cross correlation (NCC).
 * Vector-valued (multi-component) images, masks, probability maps.
-* Images in NIfTI format (`*.nii`, `*.nii.gz`, `*.hdr`); NetCDF optional.
+* Images in NIfTI format (`*.nii`, `*.nii.gz`, `*.hdr`); NetCDF (`*.nc`, read and written in parallel) with PnetCDF.
 * `claire-tools` for pre- and post-processing: deformation fields and det(grad(y)), transport of images and label maps, Ravens maps, resampling, smoothing, conversion.
+* Python: `pyclaire.register(reference, template, beta=1e-2)` registers NumPy arrays, also on several GPUs ([Running CLAIRE](doc/README-RUNME.md#python)).
 
 ## Quick start
 

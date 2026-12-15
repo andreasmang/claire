@@ -80,9 +80,9 @@ test-memcheck: all
 	@echo "running memory checks (compute-sanitizer)"
 	@./scripts/test-memcheck.sh "$(BUILD_DIR)" "$(TEST_LAUNCH)"
 
-# smoke test of the Python bindings (BUILD_PYTHON=yes; one rank): registers two images with
-# pyclaire; also part of 'make test' if BUILD_PYTHON=yes. It runs in another folder and without
-# LD_LIBRARY_PATH: _pyclaire.so must find lib/libclaire.so by its run path
+# test of the Python bindings (BUILD_PYTHON=yes; on the ranks of TEST_LAUNCH): registers images with
+# pyclaire and checks the outputs and errors; also part of 'make test' if BUILD_PYTHON=yes. It runs
+# in another folder and without LD_LIBRARY_PATH: _pyclaire.so must find lib/libclaire.so by its run path
 TEST_PYTHON = (cd $(BUILD_DIR) && $(TEST_LAUNCH) python3 $(abspath scripts/test-pyclaire.py) \
               $(abspath $(LIB_DIR)))
 ifeq ($(BUILD_PYTHON), yes)

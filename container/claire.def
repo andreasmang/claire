@@ -1,4 +1,4 @@
-# CLAIRE with CUDA 12.9, Open MPI (CUDA-aware), PETSc and nifticlib, for the GPU types in
+# CLAIRE with CUDA 12.9, Open MPI (CUDA-aware), PETSc, nifticlib and PnetCDF, for the GPU types in
 # GPU_VERSION (container/build.sh). Build from the root of the repository:
 #   apptainer build claire.sif container/claire.def
 # Run (see doc/README-INSTALL.md#container):
@@ -38,6 +38,7 @@ Stage: final
 %files from build
     /opt/openmpi /opt/openmpi
     /opt/claire/bin /opt/claire/bin
+    /opt/claire/lib /opt/claire/lib
     /opt/claire/deps/lib /opt/claire/deps/lib
 
 %post
@@ -46,7 +47,8 @@ Stage: final
 
 %environment
     export PATH=/opt/claire/bin:/opt/openmpi/bin:$PATH
-    export LD_LIBRARY_PATH=/opt/claire/deps/lib:/opt/openmpi/lib:${LD_LIBRARY_PATH:-}
+    export LD_LIBRARY_PATH=/opt/claire/lib:/opt/claire/deps/lib:/opt/openmpi/lib:${LD_LIBRARY_PATH:-}
+    export PYTHONPATH=/opt/claire/lib${PYTHONPATH:+:$PYTHONPATH}
 
 %runscript
     exec claire "$@"
@@ -55,6 +57,7 @@ Stage: final
     CLAIRE: Constrained Large Deformation Diffeomorphic Image Registration (GPU)
       apptainer exec --nv claire.sif claire --help
       apptainer exec --nv claire.sif claire-tools --help
+      apptainer exec --nv claire.sif python3 script.py   (import pyclaire)
       apptainer exec --nv claire.sif mpirun -n 2 claire ...   (several GPUs of one node)
       srun -n 2 --mpi=pmi2 apptainer exec --nv claire.sif claire ...   (Slurm: always with srun)
     Example images: /opt/claire/data. More: doc/README-INSTALL.md#container

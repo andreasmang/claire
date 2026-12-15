@@ -2188,6 +2188,39 @@ PetscErrorCode CLAIREBase::ComputeDetDefGrad(bool write2file, Vec detj) {
 
 
 /********************************************************************
+ * @brief the deformation map y for the current velocity, from the regular grid: the coordinates
+ * in [0, 2pi)^3 (grid spacing 2pi/n), as in deformation-map.nii.gz (--save deformation-map)
+ *******************************************************************/
+PetscErrorCode CLAIREBase::ComputeDeformationMap(VecField* y) {
+    PetscErrorCode ierr = 0;
+    PetscFunctionBegin;
+
+    this->m_Opt->Enter(__func__);
+
+    ierr = Assert(y != NULL, "null pointer"); CHKERRQ(ierr);
+    if (this->m_VelocityField == NULL) {
+        ierr = AllocateOnce(this->m_VelocityField, this->m_Opt); CHKERRQ(ierr);
+        ierr = this->m_VelocityField->SetValue(0.0); CHKERRQ(ierr);
+    }
+    if (this->m_Opt->m_PDESolver.adapttimestep) {
+        ierr = this->ComputeCFLCondition(); CHKERRQ(ierr);
+    }
+    if (this->m_DeformationFields == NULL) {
+        ierr = this->SetupDeformationField(); CHKERRQ(ierr);
+    }
+    // the result is in the work field m_WorkVecField1 (SetupDeformationField)
+    ierr = this->m_DeformationFields->ComputeDeformationMap(false, NULL); CHKERRQ(ierr);
+    ierr = y->Copy(this->m_WorkVecField1); CHKERRQ(ierr);
+
+    this->m_Opt->Exit(__func__);
+
+    PetscFunctionReturn(ierr);
+}
+
+
+
+
+/********************************************************************
  * @brief compute and write the fields selected with --save: det(grad(y)),
  * the deformation gradient, the deformation map, the displacement field
  *******************************************************************/

@@ -708,7 +708,61 @@ def write(path, header, e, datatype, values, dims=None):
         struct.pack_into(e + "8h", header, 40, *dims)
     gzip.open(path, "wb").write(bytes(header) + data.tobytes())
 
+def readnc(path):
+    # a NetCDF file in the classic formats (CDF-1, -2, -5; big-endian): the dimensions and the
+    # values of the variable "data", without PnetCDF
+    raw = open(path, "rb").read()
+    if raw[:3] != b"CDF":
+        raise SystemExit(path + ": not a NetCDF file")
+    version = raw[3]
+    nonneg = "q" if version == 5 else "i"
+    pos = 4 + struct.calcsize(nonneg)
+    def get(fmt):
+        nonlocal pos
+        value = struct.unpack_from(">" + fmt, raw, pos)[0]
+        pos += struct.calcsize(fmt)
+        return value
+    def name():
+        nonlocal pos
+        n = get(nonneg)
+        text = raw[pos:pos + n].decode()
+        pos += (n + 3) // 4 * 4
+        return text
+    size = {1: 1, 2: 1, 3: 2, 4: 4, 5: 4, 6: 8, 7: 1, 8: 2, 9: 4, 10: 8, 11: 8}
+    def attributes():
+        nonlocal pos
+        get("i")
+        for _ in range(get(nonneg)):
+            name()
+            t = get("i")
+            n = get(nonneg)   # before pos += (which reads pos before the call)
+            pos += (n * size[t] + 3) // 4 * 4
+    get("i")
+    dims = [(name(), get(nonneg)) for _ in range(get(nonneg))]
+    attributes()
+    get("i")
+    variables = {}
+    for _ in range(get(nonneg)):
+        vname = name()
+        ids = [get(nonneg) for _ in range(get(nonneg))]
+        attributes()
+        t = get("i")
+        get(nonneg)
+        variables[vname] = ([dims[i] for i in ids], t, get("i" if version == 1 else "q"))
+    shape, t, begin = variables["data"]
+    n = 1
+    for _, length in shape:
+        n *= length
+    values = array.array({5: "f", 6: "d"}[t])
+    values.frombytes(raw[begin:begin + n * values.itemsize])
+    if sys.byteorder == "little":
+        values.byteswap()
+    return version, shape, values
+
 cmd, src = sys.argv[1], sys.argv[2]
+if cmd == "cdf":         # niiv cdf <file.nc>: the version of the format (1, 2: 64-bit offsets, 5: 64-bit data)
+    print(open(src, "rb").read(4)[3])
+    sys.exit(0)
 header, e, datatype, data = read(src)
 dim = list(struct.unpack(e + "8h", header[40:56]))
 top = max(max(abs(v) for v in data), 1e-12)
@@ -764,6 +818,13 @@ elif cmd == "range":     # niiv range <image>: smallest and largest value
 elif cmd == "maxdiff":   # niiv maxdiff <uint8 image> <float image>: max |a - b rounded to 0..255|
     b = read(sys.argv[3])[3]
     print(max(abs(x - min(max(round(y), 0), 255)) for x, y in zip(data, b)))
+elif cmd == "netcdf":    # niiv netcdf <image> <file.nc>: what differs (dimensions z, y, x; values)
+    version, shape, values = readnc(sys.argv[3])
+    dim = struct.unpack(e + "8h", header[40:56])
+    expected = [("z", dim[3]), ("y", dim[2]), ("x", dim[1])]
+    diff = ([] if shape == expected else ["dimensions %s, expected %s" % (shape, expected)]) + \
+           (["values"] if list(data) != list(values) else [])
+    print(", ".join(diff) if diff else "same")
 EOF
 }
 if command -v python3 > /dev/null; then
@@ -828,6 +889,56 @@ if command -v python3 > /dev/null; then
   run img-smooth 0 claire-tools smooth --input "$fmt/geometry.nii.gz" --sigma 1 -o "$fmt"
   [[ $(niiv type "$fmt/geometry_smooth.nii.gz" 2> /dev/null) == "16 1.0 0.0" ]]
   check $? "img-smooth: data type, scl_slope, scl_inter $(niiv type "$fmt/geometry_smooth.nii.gz" 2>&1), expected 16 1.0 0.0"
+
+  # with PnetCDF (12/2026): NetCDF files (*.nc), read and written in parallel (each rank its part of
+  # the grid). The variable "data" with the dimensions z, y, x and the values in the order of the
+  # NIfTI file; the same results as with NIfTI files. On a grid of three different sizes, so that
+  # swapped axes do not go unnoticed
+  if grep -q PnetCDF "$logs/tools-version.out"; then
+    nc=$work/netcdf
+    mkdir -p "$nc/nii" "$nc/nc" "$nc/back" "$nc/reg-nii" "$nc/reg-nc"
+    ncsame() {   # ncsame <name> <image> <file.nc>
+      local d
+      d=$(niiv netcdf "$2" "$3" 2>&1)
+      [[ $d == same ]]
+      check $? "$1: ${3#"$work"/} differs from ${2#"$work"/} in: $d"
+    }
+    run nc-images 0 claire --synthetic 0 --grid-size 32x24x16 --newton-rtol 1e-2 \
+        --save template-image,reference-image -o "$nc/nii"
+    for f in template-image reference-image; do
+      run "nc-convert-$f" 0 claire-tools convert --input "$nc/nii/$f.nii.gz" --format netcdf -o "$nc/nc"
+      ncsame "nc-convert-$f" "$nc/nii/$f.nii.gz" "$nc/nc/$f.nc"
+    done
+    # small files in CDF-2 (64-bit offsets; read by any NetCDF library), CDF-5 only from 4 GiB
+    [[ $(niiv cdf "$nc/nc/template-image.nc" 2>&1) == 2 ]]
+    check $? "nc-convert: format CDF-$(niiv cdf "$nc/nc/template-image.nc" 2>&1), expected CDF-2"
+    # back to NIfTI: the same values (a NetCDF file has no voxel size and orientation)
+    run nc-back 0 claire-tools convert --input "$nc/nc/template-image.nc" --format nifti -o "$nc/back"
+    ncsame nc-back "$nc/back/template-image.nii.gz" "$nc/nc/template-image.nc"
+    # a registration of NetCDF files, with NetCDF outputs: the same as with NIfTI files
+    run nc-reg-nii 0 claire -r "$nc/nii/reference-image.nii.gz" -t "$nc/nii/template-image.nii.gz" \
+        --newton-rtol 1e-2 --save velocity,deformed-template -o "$nc/reg-nii"
+    run nc-reg-nc 0 claire -r "$nc/nc/reference-image.nc" -t "$nc/nc/template-image.nc" \
+        --newton-rtol 1e-2 --save velocity,deformed-template --format netcdf -o "$nc/reg-nc"
+    for f in velocity-field-x1 velocity-field-x2 velocity-field-x3 deformed-template-image; do
+      ncsame nc-reg-nc "$nc/reg-nii/$f.nii.gz" "$nc/reg-nc/$f.nc"
+    done
+    # claire-tools with NetCDF inputs (the velocity and the image)
+    run nc-transport 0 claire-tools transport-image --input "$nc/nc/template-image.nc" \
+        --velocity-x1 "$nc/reg-nc/velocity-field-x1.nc" --velocity-x2 "$nc/reg-nc/velocity-field-x2.nc" \
+        --velocity-x3 "$nc/reg-nc/velocity-field-x3.nc" --format netcdf -o "$nc/reg-nc" --output-file transported.nc
+    run nc-transport-nii 0 claire-tools transport-image --input "$nc/nii/template-image.nii.gz" \
+        --velocity-x1 "$nc/reg-nii/velocity-field-x1.nii.gz" --velocity-x2 "$nc/reg-nii/velocity-field-x2.nii.gz" \
+        --velocity-x3 "$nc/reg-nii/velocity-field-x3.nii.gz" -o "$nc/reg-nii" --output-file transported.nii.gz
+    ncsame nc-transport "$nc/reg-nii/transported.nii.gz" "$nc/reg-nc/transported.nc"
+    # inputs that CLAIRE does not read: exit code 2, with a message
+    cp "$nc/nii/template-image.nii.gz" "$nc/not-netcdf.nc"
+    run nc-notnc 2 claire -r "$nc/not-netcdf.nc" -t "$nc/nc/template-image.nc"
+    contains nc-notnc err "(not a NetCDF file?"
+    run nc-cube 0 claire-tools convert --input "$image" --format netcdf -o "$nc"
+    run nc-grids 2 claire -r "$nc/nc/reference-image.nc" -t "$nc/template-image.nc"
+    contains nc-grids err "the input images have different grid sizes"
+  fi
   [[ $(niiv compare "$fmt/geometry.nii.gz" "$fmt/geometry_smooth.nii.gz" 2>&1) == "data type, scaling, values" ]]
   check $? "img-smooth: differs from the input in: $(niiv compare "$fmt/geometry.nii.gz" "$fmt/geometry_smooth.nii.gz" 2>&1), expected data type, scaling, values"
   # the images that claire writes in the units of the input (template-image, reference-image,

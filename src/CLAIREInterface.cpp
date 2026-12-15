@@ -2235,7 +2235,10 @@ PetscErrorCode CLAIREInterface::ComputeDetDefGrad(Vec detj) {
 
     this->m_Opt->Enter(__func__);
 
-    ierr = this->SetupRegProblem(); CHKERRQ(ierr);
+    // the problem of the solve if there is one (previously set up anew, i.e., allocated again)
+    if (this->m_RegProblem == NULL) {
+        ierr = this->SetupRegProblem(); CHKERRQ(ierr);
+    }
     ierr = Assert(this->m_RegProblem != NULL, "null pointer"); CHKERRQ(ierr);
 
     // user needs to set template and reference image and the solution
@@ -2256,36 +2259,26 @@ PetscErrorCode CLAIREInterface::ComputeDetDefGrad(Vec detj) {
 
 
 /********************************************************************
- * @brief compute deformation map
+ * @brief compute the deformation map y for the solution (pyclaire)
  ********************************************************************/
-/*
 PetscErrorCode CLAIREInterface::ComputeDeformationMap(VecField* y) {
     PetscErrorCode ierr = 0;
     PetscFunctionBegin;
 
     this->m_Opt->Enter(__func__);
 
-    ierr = this->SetupRegProblem(); CHKERRQ(ierr);
-    ierr = Assert(this->m_RegProblem != NULL, "null pointer"); CHKERRQ(ierr);
-
-    // user needs to set template and reference image and the solution
+    ierr = Assert(y != NULL, "null pointer"); CHKERRQ(ierr);
     ierr = Assert(this->m_Solution != NULL, "null pointer"); CHKERRQ(ierr);
-
-    // compute stuff
-    ierr = this->m_RegProblem->SetControlVariable(this->m_Solution); CHKERRQ(ierr);
-
-    ierr = Msg("computing deformation map"); CHKERRQ(ierr);
-//    ierr = this->m_RegProblem->ComputeDeformationMap(false, y); CHKERRQ(ierr);
-
-    if (this->m_Opt->m_RegFlags.checkdefmapsolve) {
-//        ierr = this->m_RegProblem->CheckDefMapConsistency(); CHKERRQ(ierr);
+    if (this->m_RegProblem == NULL) {
+        ierr = this->SetupRegProblem(); CHKERRQ(ierr);
     }
+    ierr = this->m_RegProblem->SetControlVariable(this->m_Solution); CHKERRQ(ierr);
+    ierr = this->m_RegProblem->ComputeDeformationMap(y); CHKERRQ(ierr);
 
     this->m_Opt->Exit(__func__);
 
     PetscFunctionReturn(ierr);
 }
-*/
 
 
 

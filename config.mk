@@ -55,7 +55,9 @@ $(error GPU build only supports single precision)
 	LIBRARIES += $(CUDA_DIR)/lib
 	LIBRARIES += $(CUDA_DIR)/lib64
 	LDFLAGS += -lcuda -lcudart -lcufft -lcublas -lcusparse -lcusolver
-	NVCCFLAGS += -Xcompiler "$(CXXFLAGS)" --std=$(CPP_VERSION) -O3 -c $(NVCC_FLAGS)
+	# -Wno-deprecated-gpu-targets: nvcc 12.9 warns for each file that it will stop compiling for
+	# compute capability below 7.5 (V100: 7.0) in a future release (as for PETSc, deps/makefile)
+	NVCCFLAGS += -Xcompiler "$(CXXFLAGS)" --std=$(CPP_VERSION) -O3 -c -Wno-deprecated-gpu-targets $(NVCC_FLAGS)
 	CXXFLAGS += -DREG_HAS_CUDA
 	CXXFLAGS += -DREG_FFT_CUDA
 	ifeq ($(WITH_DEBUG),yes)
@@ -146,9 +148,6 @@ ifeq ($(WITH_PNETCDF), yes)
 	INCLUDES += $(PNETCDF_DIR)/include/
 	LIBRARIES += $(PNETCDF_DIR)/lib/
 	LDFLAGS += -lpnetcdf
-#	LDFLAGS += -lnetcdf
-#	LDFLAGS += -lhdf5 -lhdf5_hl -lhdf5_tools
-	LDFLAGS += -lcurl
 endif
 
 ifeq ($(BUILD_SHARED),yes)

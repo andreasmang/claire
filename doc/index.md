@@ -64,7 +64,7 @@ CLAIRE computes a smooth, invertible deformation that maps a template image onto
 
     ---
 
-    `claire-tools` computes deformation fields and det(grad(y)), transports images and label maps, and computes Ravens maps. Python bindings: `pyclaire`.
+    `claire-tools` computes deformation fields and det(grad(y)), transports images and label maps, and computes Ravens maps. [`pyclaire`](README-RUNME.md#python) registers NumPy arrays from Python, also on several GPUs.
 
 </div>
 

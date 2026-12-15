@@ -25,7 +25,7 @@ The environment variables need to be sourced every time you log out of your comp
 
 ### Container (Docker, Apptainer) <a name="container"></a>
 
-Instead of building the dependencies and CLAIRE, you can build a container image with [container/Dockerfile](https://github.com/andreasmang/claire/blob/gpu/container/Dockerfile) (Docker) or [container/claire.def](https://github.com/andreasmang/claire/blob/gpu/container/claire.def) (Apptainer or Singularity, which most clusters provide). The image contains `claire`, `claire-tools`, `claire-test` and `claire-benchmark` with CUDA 12.9, Open MPI 4.1.8 (CUDA-aware), PETSc 3.21 and nifticlib, built for the GPUs with compute capability 7.0 to 12.0 (V100, T4, A100, RTX A5000 and A6000, L40S, H100 and H200, B200, RTX PRO 6000 Blackwell), and the example images in `/opt/claire/data`. It needs an NVIDIA driver 535 or newer, and for Docker the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Build it from the root of the repository; no GPU is needed (about 15 minutes with 32 cores, 2.4 GB):
+Instead of building the dependencies and CLAIRE, you can build a container image with [container/Dockerfile](https://github.com/andreasmang/claire/blob/gpu/container/Dockerfile) (Docker) or [container/claire.def](https://github.com/andreasmang/claire/blob/gpu/container/claire.def) (Apptainer or Singularity, which most clusters provide). The image contains `claire`, `claire-tools`, `claire-test` and `claire-benchmark` with CUDA 12.9, Open MPI 4.1.8 (CUDA-aware), PETSc 3.21, nifticlib, PnetCDF (NetCDF files, `--format netcdf`) and `pyclaire` (Python, with NumPy and nibabel; [Running CLAIRE](README-RUNME.md#python)), built for the GPUs with compute capability 7.0 to 12.0 (V100, T4, A100, RTX A5000 and A6000, L40S, H100 and H200, B200, RTX PRO 6000 Blackwell), and the example images in `/opt/claire/data`. It needs an NVIDIA driver 535 or newer, and for Docker the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Build it from the root of the repository; no GPU is needed (about 15 minutes with 32 cores, 2.4 GB):
 
 ```bash
 docker build -f container/Dockerfile -t claire .     # Docker
@@ -141,6 +141,7 @@ The compiler needs `C++11` support. The GPU version of CLAIRE requires the follo
 * PETSc with CUDA support (see [https://www.mcs.anl.gov/petsc](https://www.mcs.anl.gov/petsc))
 * niftilib (see [https://sourceforge.net/projects/niftilib/files/nifticlib](https://sourceforge.net/projects/niftilib/files/nifticlib))
 * zlib (see [http://zlib.net](http://zlib.net))
+* optional: PnetCDF, for NetCDF files (see [https://parallel-netcdf.github.io](https://parallel-netcdf.github.io))
 
 We provide functionality to build PETSc, niftilib, and zlip on your system (see next section).
 
@@ -162,7 +163,7 @@ The [makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile) has
 | --------------- | ----------------------------------------------------- | ------- | ------        |
 | BUILD_PETSC     | PETSc version to download and compile; `no` for none  | 3.21.0  | PETSc Version |
 | BUILD_NIFTI     | Download and build `niftilib`                         | yes     | yes, no       |
-| BUILD_PNETCDF   | Download and build `pnetcdf` (with netcdf and hdf5)   | no      | yes, no       |
+| BUILD_PNETCDF   | Download and build PnetCDF 1.15.1 (parallel input and output of NetCDF files, `*.nc`; build CLAIRE with `WITH_PNETCDF=yes`); needs `m4` | no | yes, no |
 | GPU_VERSION     | compute capability of the GPU, passed to PETSc as `--with-cuda-arch`; if empty, PETSc detects the GPU (configure must then run on a GPU node) | | e.g. 70, 80, 89, 90; several: 70,80,90 |
 | CUDA_DIR        | CUDA toolkit directory                                | `$CUDA_HOME`, else derived from `nvcc` | directory |
 | WITH_BATCH      | Option to build petsc on a batch system, e.g. slurm   | no      | yes, no       |
@@ -214,9 +215,10 @@ The [makefile](https://github.com/andreasmang/claire/blob/gpu/makefile) also con
 | PARAMETER      | Description                                           | Default | Valid Values  |
 | -------------- | ----------------------------------------------------- | ------- | ------        |
 | BUILD_TEST     | build the unit test applications                      | no      | yes; no       |
-| BUILD_PYTHON   | build the `pyclaire` Python bindings (`lib/pyclaire.py`, `lib/_pyclaire.so`; needs SWIG and NumPy) | no | yes; no |
+| BUILD_PYTHON   | build the `pyclaire` Python bindings (`lib/pyclaire.py`, `lib/_pyclaire.so`; needs SWIG and NumPy; [Python](README-RUNME.md#python)) | no | yes; no |
 | BUILD_SHARED   | build CLAIRE as shared library                        | no      | yes; no       |
 | WITH_NIFTI     | build with `niftilib`                                 | yes     | yes; no       |
+| WITH_PNETCDF   | build with PnetCDF: NetCDF files (`*.nc`) are read and written in parallel (`--format netcdf`); `PNETCDF_DIR` from `deps/env_source.sh` | no | yes; no |
 | WITH_DEBUG     | build with additional debug informations              | no      | yes; no       |
 | WITH_DEVELOP   | build CLAIRE additional development informations      | no      | yes; no       |
 | WITH_CUDA_MPI  | MPI is CUDA-aware: the ranks exchange their data (FFT, interpolation) in GPU memory; with `no`, through host memory (GPU build only) | yes     | yes, no       |
@@ -278,6 +280,13 @@ Additional examples for executing CLAIRE are described in [doc/README-RUNME.md](
 * see [https://sourceforge.net/projects/niftilib/files/nifticlib](https://sourceforge.net/projects/niftilib/files/nifticlib)
 * versions that have been succesfully used by our group:
 	* [nifticlib-2.0.0.tar.gz](https://sourceforge.net/projects/niftilib/files/nifticlib/nifticlib_2_0_0)
+
+### PnetCDF
+
+* PnetCDF webpage: [https://parallel-netcdf.github.io](https://parallel-netcdf.github.io)
+* description: parallel input and output of NetCDF files (the classic formats CDF-1, CDF-2 and CDF-5); optional (`BUILD_PNETCDF=yes`, `WITH_PNETCDF=yes`)
+* versions that have been succesfully used by our group:
+	* [pnetcdf-1.15.1.tar.gz](https://parallel-netcdf.github.io/Release/pnetcdf-1.15.1.tar.gz) (12/2026; previously 1.12.2, with netcdf-c and HDF5, which CLAIRE does not need)
 
 
 
@@ -361,11 +370,12 @@ GPU types on the cluster and the matching `GPU_VERSION` (build the dependencies 
 * if MPI is not compiled with CUDA-aware options, build CLAIRE with `make WITH_CUDA_MPI=no`, and add the file `.petscrc` to the working directory with the option `-use_gpu_aware_mpi 0`, or build the dependencies with `make WITH_CUDA_MPI=no` (then `env_source.sh` sets this option)
 * CUDA >= 11.0 is only supported with PETSc >= 3.14.
 * Kepler GPUs work with PETSc 3.12.4  (others not tested)
+* V100 (compute capability 7.0): CUDA 12.9 works; `nvcc` 12.9 notes that a future release will no longer compile for compute capability below 7.5 (the build suppresses this note with `-Wno-deprecated-gpu-targets`); stay with CUDA 12 for V100s
 * Compiling PETSc with CUDA support on nodes without GPUs fails unless `GPU_VERSION` is set, because PETSc's configure otherwise detects the GPU
 * PETSc's configure stops with `Unable to find cuda in default locations` or `--with-cuda-dir=... did not work`: the dependency makefile handles both (see [Step 1](#dependencies)). If you build PETSc yourself with CUDA 12.9 or newer, pass `--with-cuda-include='[$CUDA_HOME/include/nvtx3,$CUDA_HOME/include]'` and an explicit `--with-cuda-lib` list without `-lnvToolsExt` (see [deps/makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile)), and add `-Wno-deprecated-gpu-targets` to the CUDA compiler (`--with-cudac`); otherwise newer `nvcc` versions print a warning that makes PETSc's configure checks fail
 * `srun: error: PMK_KVS_Barrier duplicate request from task 0` when you start CLAIRE in an interactive Slurm session: start the binary with `srun --overlap -n 1 --mpi=pmix` (see [Executing CLAIRE](#execclaire))
 * `OPAL ERROR: Unreachable in file ext3x_client.c` and "The application appears to have been direct launched using "srun", but OMPI was not built with SLURM's PMI support" when you start a binary without a launcher in a Slurm job (`sbatch`): start it with `srun --mpi=pmix` (in an interactive session `srun --overlap -n 1 --mpi=pmix`) or `mpirun`; see [doc/examples/claire-slurm.sbatch](examples/claire-slurm.sbatch)
 * `error while loading shared libraries: libpetsc.so...` when you run a binary: source `deps/env_source.sh` and load the modules you built with
 * the PETSc download address `ftp.mcs.anl.gov` does not have all releases; the dependency makefile downloads from `web.cels.anl.gov`
-* PNETCDF is currently not tested for GPUs
+* NetCDF files (`*.nc`): build the dependencies with `make BUILD_PNETCDF=yes` (to add PnetCDF to dependencies you have built: `make pnetcdf` in `deps`, which adds `PNETCDF_DIR` to `env_source.sh`) and CLAIRE with `make WITH_PNETCDF=yes`; `claire --version` lists PnetCDF. Tested on GPUs (12/2026; [Running CLAIRE](README-RUNME.md#clairedata))
 * The GPU version of CLAIRE can only be compiled in single precision (it stops with "GPU build only supports single precision" if `WITH_DOUBLE=yes`; the CPU version in the `cpu` branch can be compiled in double precision). In single precision, the H2-type norms (`h2-seminorm`, `h2-norm`) work for small regularization parameters (e.g., `--beta 1e-3` or `1e-4`, also on the NIREP images, 256x300x256), but they need considerably more Hessian matrix-vector products than the H1-type norms, and for larger parameters (e.g., the default `--beta 1e-2`) the solver stalls on large grids: the operator amplifies the round-off of the velocity, which limits how far the gradient can be reduced. The H3-type norms do not converge. Use the H1-type norms (the default) unless you need smoother velocities.
