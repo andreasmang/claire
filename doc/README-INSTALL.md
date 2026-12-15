@@ -363,6 +363,8 @@ GPU types on the cluster and the matching `GPU_VERSION` (build the dependencies 
 | `h100`, `h200`              | 90          | `h200`          |
 | `rtx_pro_6000`              | 120         | yes             |
 
+Several GPUs: on the `h200` nodes, all GPUs are connected by NVLink, and CLAIRE gets faster with more GPUs; on the `a100` nodes, most GPUs are connected over PCIe, and one GPU is faster than several for grids that fit into its memory ([When several GPUs pay off](README-RUNME.md#severalgpus)).
+
 
 
 ## Troubleshooting / Known Issues <a name="faq"></a>
