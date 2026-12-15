@@ -15,7 +15,7 @@ registration of 3D images on one or several GPUs</p>
 
 [Install](README-INSTALL.md){ .md-button .md-button--primary }
 [Examples](README-RUNME.md){ .md-button }
-[Source code](https://github.com/andreasmang/claire){ .md-button }
+[Source code](https://github.com/scopagroup/claire){ .md-button }
 
 </div>
 
@@ -75,7 +75,7 @@ CLAIRE computes a smooth, invertible deformation that maps a template image onto
     You need an NVIDIA GPU with CUDA, an MPI library with C/C++ compilers (e.g., OpenMPI with GCC), CMake and make. `deps/makefile` builds PETSc and the NIfTI library.
 
     ```bash
-    git clone https://github.com/andreasmang/claire.git
+    git clone https://github.com/scopagroup/claire.git
     cd claire
     cd deps && make GPU_VERSION=80 && source env_source.sh && cd ..   # PETSc, NIfTI (10 to 40 minutes)
     make -j 8 GPU_VERSION=80                                          # bin/claire, bin/claire-tools
@@ -124,7 +124,7 @@ CLAIRE computes a smooth, invertible deformation that maps a template image onto
 
 !!! info "New command line (11/2026)"
 
-    The programs `clairetools`, `test` and `benchmark` are now called `claire-tools`, `claire-test` and `claire-benchmark`, and all options follow the GNU conventions (`--grid-size 64`). The old option names still work and print a warning; the [options page](README-OPTIONS.md) lists the old and the new names. The version before these changes (v0.08) is on the branch [`gpu-v0.08`](https://github.com/andreasmang/claire/tree/gpu-v0.08).
+    The programs `clairetools`, `test` and `benchmark` are now called `claire-tools`, `claire-test` and `claire-benchmark`, and all options follow the GNU conventions (`--grid-size 64`). The old option names still work and print a warning; the [options page](README-OPTIONS.md) lists the old and the new names. The version before these changes (v0.08) is on the branch [`gpu-v0.08`](https://github.com/scopagroup/claire/tree/gpu-v0.08).
 
 ## The programs
 
@@ -149,6 +149,6 @@ The BibTeX entries and the papers on the algorithms and the GPU implementation a
 
 ## Contact
 
-Please report bugs and request features on [GitHub](https://github.com/andreasmang/claire/issues). For questions and feedback, write to Andreas Mang ([andreas.mang@tufts.edu](mailto:andreas.mang@tufts.edu)). Contributions are welcome; see [Contributing](CONTRIBUTING.md).
+Please report bugs and request features on [GitHub](https://github.com/scopagroup/claire/issues). For questions and feedback, write to Andreas Mang ([andreas.mang@tufts.edu](mailto:andreas.mang@tufts.edu)). Contributions are welcome; see [Contributing](CONTRIBUTING.md).
 
 Contributors: George Biros, Malte Brunn, Amir Gholami, James Herring, Naveen Himthani, Andreas Mang and Miriam Schulte.

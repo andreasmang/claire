@@ -1,6 +1,6 @@
 # CLAIRE
 
-[![tests](https://github.com/andreasmang/claire/actions/workflows/option-table.yml/badge.svg)](https://github.com/andreasmang/claire/actions/workflows/option-table.yml)
+[![tests](https://github.com/scopagroup/claire/actions/workflows/option-table.yml/badge.svg)](https://github.com/scopagroup/claire/actions/workflows/option-table.yml)
 [![DOI](https://img.shields.io/badge/DOI-10.1137%2F18M1207818-blue)](https://doi.org/10.1137/18M1207818)
 [![JOSS](https://joss.theoj.org/papers/d4af0a15946fd2161935be018820243b/status.svg)](https://joss.theoj.org/papers/d4af0a15946fd2161935be018820243b)
 [![DOI](https://img.shields.io/badge/DOI-10.1007%2F978--3--031--66497--7__8-blue)](https://doi.org/10.1007/978-3-031-66497-7_8)
@@ -28,7 +28,7 @@
 You need an NVIDIA GPU with CUDA, an MPI library with C/C++ compilers (e.g., OpenMPI with GCC), CMake and make. The dependencies (PETSc and the NIfTI library) are built by `deps/makefile`.
 
 ```bash
-git clone https://github.com/andreasmang/claire.git
+git clone https://github.com/scopagroup/claire.git
 cd claire
 cd deps && make GPU_VERSION=80 && source env_source.sh && cd ..   # PETSc, NIfTI (10 to 40 minutes)
 make -j 8 GPU_VERSION=80                                          # bin/claire, bin/claire-tools
@@ -74,7 +74,7 @@ mkdir -p results
 * `--help` shows the common options, `--help-all` all options, and `claire-tools <command> --help` the options of one command; `--version` shows the version and the build configuration.
 * Options follow the GNU conventions (`--grid-size 64`, `--grid-size=64`, a few short forms such as `-o`). `--print-config` writes the settings of a run to a file that `--config <file>` reads.
 * Exit codes: 0 success, 1 failure while running, 2 invalid command line, 3 the solver did not converge.
-* The options were renamed in 11/2026; the old names (`-mr`, `-x`, `-velocity`, ...) still work and print a warning. [doc/README-OPTIONS.md](doc/README-OPTIONS.md) lists all old and new names. The version before these changes (v0.08) is on the branch [`gpu-v0.08`](https://github.com/andreasmang/claire/tree/gpu-v0.08).
+* The options were renamed in 11/2026; the old names (`-mr`, `-x`, `-velocity`, ...) still work and print a warning. [doc/README-OPTIONS.md](doc/README-OPTIONS.md) lists all old and new names. The version before these changes (v0.08) is on the branch [`gpu-v0.08`](https://github.com/scopagroup/claire/tree/gpu-v0.08).
 
 ## Limitations
 
@@ -94,7 +94,7 @@ The option table test also runs on GitHub for every push and pull request. See [
 
 ## Documentation
 
-The documentation is also on the website [andreasmang.github.io/claire](https://andreasmang.github.io/claire/), with search.
+The documentation is also on the website [scopagroup.github.io/claire](https://scopagroup.github.io/claire/), with search.
 
 | | |
 | --- | --- |
@@ -156,7 +156,7 @@ Papers on the GPU implementation and the algorithms are listed in [doc/README-RE
 
 ## Contact
 
-Please report bugs and request features on [GitHub](https://github.com/andreasmang/claire/issues). For questions and feedback, write to Andreas Mang ([andreas.mang@tufts.edu](mailto:andreas.mang@tufts.edu)). Contributions are welcome; see [doc/CONTRIBUTING.md](doc/CONTRIBUTING.md) and the [code of conduct](doc/CODE_OF_CONDUCT.md).
+Please report bugs and request features on [GitHub](https://github.com/scopagroup/claire/issues). For questions and feedback, write to Andreas Mang ([andreas.mang@tufts.edu](mailto:andreas.mang@tufts.edu)). Contributions are welcome; see [doc/CONTRIBUTING.md](doc/CONTRIBUTING.md) and the [code of conduct](doc/CODE_OF_CONDUCT.md).
 
 ## Contributors
 

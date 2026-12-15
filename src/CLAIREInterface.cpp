@@ -20,6 +20,8 @@
 #ifndef _CLAIREINTERFACE_CPP_
 #define _CLAIREINTERFACE_CPP_
 
+#include <algorithm>
+
 #include "CLAIREInterface.hpp"
 
 
@@ -1159,20 +1161,23 @@ PetscErrorCode CLAIREInterface::FinishSearch(VecField* best, ScalarType betav, S
  * @brief binary search for beta (beta-div fixed), from --beta-init:
  * increases beta while the initial beta violates the bound on
  * det(grad(y)); reduces beta by betascale until the bound is reached
- * (or a solve does not converge, or beta < betamin); then bisects
- * between the last beta within the bound and the first one outside
- * until the update is below dbetascale*beta. On return, betastar and
- * best are the last beta and solution within the bound (found;
- * foundconverged: its solve converged), betalast the last beta tried,
- * and level the next level. suffix is added to the level messages;
- * spectrum: see CheckTrial
+ * or a solve does not converge (the last level is betamin, the
+ * smallest beta allowed); then bisects between the last beta within
+ * the bound and the first one outside until the update is below
+ * dbetascale*beta. No beta below betamin is tried: if betamin stays
+ * within the bound, it is the result (no bisection; previously the
+ * bisection went on below betamin, down to betascale*betamin). On
+ * return, betastar and best are the last beta and solution within the
+ * bound (found; foundconverged: its solve converged), betalast the
+ * last beta tried, and level the next level. suffix is added to the
+ * level messages; spectrum: see CheckTrial
  *******************************************************************/
 PetscErrorCode CLAIREInterface::SearchBetaBinary(VecField* best, ScalarType& betastar, ScalarType& betalast,
                                                  bool& found, bool& foundconverged, int& level,
                                                  const std::string& suffix, bool spectrum) {
     PetscErrorCode ierr = 0;
     int maxsteps, nincrease = 0;
-    bool stop, boundreached, converged;
+    bool stop, boundreached, converged, atmin = false;
     std::stringstream ss;
     ScalarType beta, betamin, betascale, dbetascale, betahat, dbeta, dbetamin;
     Vec x = NULL;
@@ -1228,25 +1233,32 @@ PetscErrorCode CLAIREInterface::SearchBetaBinary(VecField* best, ScalarType& bet
         }
 
         if (beta < betamin) {
-            if (this->m_Opt->m_Verbosity > 0) {
-                ss << std::scientific << "regularization parameter smaller than lower bound (betav="
-                   << beta << " < " << betamin << "=betavmin)";
-                ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
-                ss.str(std::string()); ss.clear();
+            if (found && betastar > betamin*(1.0 + dbetascale)) {
+                beta = betamin;  // the last level: the smallest beta allowed
+            } else {
+                // betamin (or the last beta above it) is within the bound: the result
+                atmin = true;
+                if (this->m_Opt->m_Verbosity > 0) {
+                    ss << std::scientific << "regularization parameter at its lower bound (betav="
+                       << betastar << ", betavmin=" << betamin << "): no bisection";
+                    ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
+                    ss.str(std::string()); ss.clear();
+                }
+                break;
             }
-            break;
         }
         ++level;
         this->m_Opt->IncrementCounter(LEVEL, 1);
     }
 
     // fine search: bisection between betastar (within the bound) and betahat (outside it, or not
-    // converged); nothing to refine without a solution within the bound
-    if (this->m_Opt->m_Verbosity > 0 && found) {
+    // converged; not below betamin); nothing to refine without a solution within the bound, or
+    // if betamin is within the bound
+    if (this->m_Opt->m_Verbosity > 0 && found && !atmin) {
         ierr = DbgMsg("starting fine search for regularization weight"); CHKERRQ(ierr);
     }
-    stop = !found;
-    betahat = betascale*betastar;
+    stop = !found || atmin;
+    betahat = std::max(betascale*betastar, betamin);
     dbeta = (betastar - betahat)/2.0;
     beta = betastar - dbeta;
     ++level;
@@ -1417,8 +1429,8 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContBinarySearchBetaDiv() {
  * @brief --beta-search reduce: reduces beta (from --beta-init) by
  * betascale until the bound on det(grad(y)) is reached (if the
  * initial beta violates it, beta is increased first), a solve does
- * not converge, or beta < betamin; returns the last beta within the
- * bound
+ * not converge, or beta < betamin (the last level is betamin, the
+ * smallest beta allowed); returns the last beta within the bound
  *******************************************************************/
 PetscErrorCode CLAIREInterface::RunSolverRegParaContReductSearch() {
     PetscErrorCode ierr = 0;
@@ -1474,13 +1486,17 @@ PetscErrorCode CLAIREInterface::RunSolverRegParaContReductSearch() {
 
         beta *= betascale;
         if (beta < betamin) {
-            if (this->m_Opt->m_Verbosity > 0) {
-                ss << "regularization parameter smaller than lower bound (betav="
-                   << beta << " < " << betamin << "=betavmin)";
-                ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
-                ss.str(std::string()); ss.clear();
+            if (betastar > betamin*(1.0 + this->m_Opt->m_ParaCont.dbetascale)) {
+                beta = betamin;  // the last level: the smallest beta allowed
+            } else {
+                if (this->m_Opt->m_Verbosity > 0) {
+                    ss << std::scientific << "regularization parameter at its lower bound (betav="
+                       << betastar << ", betavmin=" << betamin << ")";
+                    ierr = DbgMsg(ss.str()); CHKERRQ(ierr);
+                    ss.str(std::string()); ss.clear();
+                }
+                break;
             }
-            break;
         }
         ++level;
         this->m_Opt->IncrementCounter(LEVEL, 1);

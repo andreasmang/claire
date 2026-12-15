@@ -337,13 +337,16 @@ solve solver-pde-finite-gradient 0.2 --pde-differentiation finite-gradient  # 0.
 solve solver-beta-target 0.02 --beta-target 1e-3               # 0.0018
 solve solver-gradient-update-objective 0.2 --stopping-criterion gradient-update-objective  # 0.074, 0.075 (2 iterations)
 
-# --beta-search: the smallest beta for which det(grad(y)) stays in [b, 1/b] (default b = 0.25).
-# On this problem det(grad(y)) stays near 1 (0.82 to 1.28), so the bound is not reached.
+# --beta-search: the smallest beta for which det(grad(y)) stays in [b, 1/b] (default b = 0.1;
+# previously 0.25).
+# On this problem det(grad(y)) stays near 1 (0.82 to 1.28), so the bound is not reached, and
+# both searches return the smallest beta allowed, 1e-4 (previously binary: 1.1e-5; its bisection
+# went on below the smallest beta).
 for search in binary reduce; do
-  solve "solver-beta-search-$search" 0.1 --beta-search $search                # 1.1e-5, 1e-4
+  solve "solver-beta-search-$search" 0.1 --beta-search $search
   contains "solver-beta-search-$search" out "estimated regularization parameter betav="
-  between "$(jacobian "solver-beta-search-$search" min)" 0.25 1 "solver-beta-search-$search: min det(grad(y))"
-  between "$(jacobian "solver-beta-search-$search" max)" 1 4 "solver-beta-search-$search: max det(grad(y))"
+  between "$(jacobian "solver-beta-search-$search" min)" 0.1 1 "solver-beta-search-$search: min det(grad(y))"    # 0.82
+  between "$(jacobian "solver-beta-search-$search" max)" 1 10 "solver-beta-search-$search: max det(grad(y))"    # 1.28
 done
 
 # betav <name>: the regularization parameter that the --beta-search run <name> estimated
@@ -375,6 +378,7 @@ keptgrad() {
   ' "$logs/$1.out"
 }
 for name in solver-beta-search-binary solver-beta-search-reduce; do
+  between "$(betav $name)" 9.9e-5 1.01e-4 "$name: estimated beta (the smallest beta, 1e-4)"
   between "$(keptgrad $name)" 0 1e-5 "$name: ||g|| of the convergence criteria vs the returned solution"
 done
 # lsgap <name>: over the line searches of run <name> (with -tao_ls_monitor), the largest relative
@@ -415,15 +419,15 @@ done
 # (previously not at all: into a folder named like the prefix).
 name=solver-beta-search-beta-div
 mkdir -p "$work/search"
-solve $name 0.1 --beta-search binary-beta-div -o "$work/search/s_"               # 1.7e-5 to 5e-5
+solve $name 0.1 --beta-search binary-beta-div -o "$work/search/s_"               # 6.5e-5
 for f in beta_search_jacobian.csv velocity_spectrum_analysis.csv parameter-continuation-estimated-beta.log; do
   written "$work/search/s_$f"
 done
 contains $name out "estimated regularization parameter beta-div="
-between "$(betav $name)" 5e-6 5e-5 "$name: estimated beta"                       # 1.1e-5
+between "$(betav $name)" 9.9e-5 1.01e-4 "$name: estimated beta (1e-4; previously 1.1e-5)"
 between "$(betadiv $name)" 5e-8 2e-7 "$name: estimated beta-div"                 # 1e-7
-between "$(jacobian $name min)" 0.25 1 "$name: min det(grad(y))"                 # 0.986 to 0.988
-between "$(jacobian $name max)" 1 4 "$name: max det(grad(y))"                    # 1.012 to 1.018
+between "$(jacobian $name min)" 0.1 1 "$name: min det(grad(y))"                  # 0.79
+between "$(jacobian $name max)" 1 10 "$name: max det(grad(y))"                   # 1.53
 between "$(keptgrad $name)" 0 1e-5 "$name: ||g|| of the convergence criteria vs the returned solution"
 name=solver-beta-div-target
 solve $name 0.01 --beta-target 1e-3 --beta-div-target 1e-5                       # 1.8e-3 to 2.0e-3
@@ -459,11 +463,42 @@ if [[ -r $brains/brain01.nii.gz && -r $brains/brain02.nii.gz ]]; then
   between "$(iterations brains-default)" 1 8 "brains-default: Gauss-Newton iterations"           # 4
   between "$(jacobian brains-default min)" 0.4 1 "brains-default: min det(grad(y))"             # 0.457
   between "$(jacobian brains-default max)" 1 4 "brains-default: max det(grad(y))"               # 3.24
-  brain brains-beta-search --beta-search binary
+  # .nii.gz files: the data are compressed in parallel, in gzip members of 4 MiB (12/2026;
+  # previously one stream, by nifticlib on one thread). det(grad(y)) of 128x150x128 in float
+  # (9.4 MiB): a header member and 3 data members; gzip reads the file, the data are complete,
+  # and claire-tools reads back the values that claire reported
+  det="$work/brains/brains-default-det-deformation-grad.nii.gz"
+  written "$det"
+  gzip -t "$det" 2> /dev/null
+  check $? "${det#"$work"/}: not a valid gzip file"
+  [[ $(gzip -dc "$det" | wc -c) -eq $((352 + 128*150*128*4)) ]]
+  check $? "${det#"$work"/}: $(gzip -dc "$det" | wc -c) bytes decompressed, expected $((352 + 128*150*128*4))"
+  run brains-default-det 0 claire-tools analyze --input "$det"
+  near "$(sed 's/\x1b\[[0-9;]*m//g' "$logs/brains-default-det.out" | awk '$1 == "min" && $2 == "value" {print $3}' | tail -1)" \
+       "$(jacobian brains-default min)" 1e-5 "brains-default: min det(grad(y)) read back from the file"
+  near "$(sed 's/\x1b\[[0-9;]*m//g' "$logs/brains-default-det.out" | awk '$1 == "max" && $2 == "value" {print $3}' | tail -1)" \
+       "$(jacobian brains-default max)" 1e-5 "brains-default: max det(grad(y)) read back from the file"
+  if command -v python3 > /dev/null; then
+    members=$(python3 -c 'import sys, zlib
+data, n = open(sys.argv[1], "rb").read(), 0
+while data:
+    d = zlib.decompressobj(31); d.decompress(data); data, n = d.unused_data, n + 1
+print(n)' "$det")
+    between "$members" 4 4 "${det#"$work"/}: gzip members (the header, then 3 chunks of the data)"
+  fi
+  # the search with the previous default bound 0.25 reaches the bound (bisection on real images)
+  brain brains-beta-search --beta-search binary --jacobian-bound 0.25
   between "$(betav brains-beta-search)" 5e-4 2e-3 "brains-beta-search: estimated beta"          # 1e-3
   between "$(jacobian brains-beta-search min)" 0.25 1 "brains-beta-search: min det(grad(y))"    # 0.48
   between "$(jacobian brains-beta-search max)" 1 4 "brains-beta-search: max det(grad(y))"       # 3.61 to 3.63
   between "$(keptgrad brains-beta-search)" 0 1e-5 "brains-beta-search: ||g|| of the convergence criteria vs the returned solution"
+  # with the default bound 0.1, det(grad(y)) stays in [0.1, 10] down to the smallest beta, 1e-4
+  brain brains-beta-search-default --beta-search binary
+  between "$(betav brains-beta-search-default)" 9.9e-5 1.01e-4 "brains-beta-search-default: estimated beta"         # 1e-4
+  between "$(jacobian brains-beta-search-default min)" 0.1 1 "brains-beta-search-default: min det(grad(y))"         # 0.551
+  between "$(jacobian brains-beta-search-default max)" 1 10 "brains-beta-search-default: max det(grad(y))"         # 4.036
+  between "$(mismatch brains-beta-search-default)" 0 0.012 "brains-beta-search-default: relative mismatch"         # 9.5e-3
+  between "$(keptgrad brains-beta-search-default)" 0 1e-5 "brains-beta-search-default: ||g|| of the convergence criteria vs the returned solution"
   brain brains-beta-target --beta-target 7.75e-4
   between "$(mismatch brains-beta-target)" 0 0.03 "brains-beta-target: relative mismatch"       # 0.017
   between "$(iterations brains-beta-target)" 1 15 "brains-beta-target: Gauss-Newton iterations" # 8, 9
@@ -546,6 +581,28 @@ same "$work/tools/transported.nii.gz" "$work/tools-old/transported.nii.gz"
 # solve with exit code 2 (previously a PETSc error, exit code 1)
 run tools-nofolder-file 2 claire-tools transport-image --input "$image" "${vel[@]}" --output-file "$work/nofolder/t.nii.gz"
 contains tools-nofolder-file err "the output folder '$work/nofolder/' does not exist"
+
+# a file that cannot be written stops with exit code 1 and the reason (12/2026; previously
+# nifticlib printed an error, and the exit code was 0): a folder in place of the file, and a full
+# disk (/dev/full, Linux) for .nii.gz and .nii (the data appended to the header of nifticlib)
+mkdir -p "$work/unwritable/velocity-field-x1.nii.gz"
+run claire-unwritable 1 claire --synthetic 0 --grid-size 16 --newton-max-iter 1 --save velocity -o "$work/unwritable"
+contains claire-unwritable err "cannot write $work/unwritable/velocity-field-x1.nii.gz: Is a directory"
+if [[ -c /dev/full && -w /dev/full ]]; then
+  mkdir -p "$work/full"
+  ln -sf /dev/full "$work/full/velocity-field-x1.nii.gz"
+  run claire-diskfull 1 claire --synthetic 0 --grid-size 16 --newton-max-iter 1 --save velocity -o "$work/full"
+  contains claire-diskfull err "cannot write $work/full/velocity-field-x1.nii.gz: No space left on device"
+  ln -sf /dev/full "$work/full/t.nii"
+  run tools-diskfull 1 claire-tools transport-image --input "$image" "${vel[@]}" --output-file "$work/full/t.nii"
+  contains tools-diskfull err "cannot write $work/full/t.nii: No space left on device"
+fi
+# an uncompressed .nii file holds the same bytes as the .nii.gz file decompressed
+run tools-transport-nii 0 claire-tools transport-image --input "$image" "${vel[@]}" --output-file "$work/tools/transported.nii"
+written "$work/tools/transported.nii"
+cmp -s <(gzip -dc "$work/tools/transported.nii.gz") "$work/tools/transported.nii"
+check $? "tools/transported.nii differs from tools/transported.nii.gz decompressed"
+
 mkdir -p "$work/coarse"
 run tools-coarse 0 claire-tools resample --input "$image" --grid-scale 0.5 -o "$work/coarse"
 written "$work/coarse/resampled_template-image.nii.gz"

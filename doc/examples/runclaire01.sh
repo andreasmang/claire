@@ -23,5 +23,5 @@ $LAUNCH $bindir/claire --synthetic 0
 ################################################################
 # This script is part of the C++ software
 #                        ---  CLAIRE  ---
-# For details see https://github.com/andreasmang/claire
+# For details see https://github.com/scopagroup/claire
 ################################################################

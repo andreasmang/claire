@@ -536,8 +536,8 @@ PetscErrorCode RegOpt::ParseOptions(OptionTable& table, const std::vector<std::s
             if (status == OptionTable::Status::PrintConfig) {
                 table.PrintSettings(os);
             } else {
-                table.Epilog("Documentation: https://github.com/andreasmang/claire#readme\n"
-                             "Bugs and questions: https://github.com/andreasmang/claire/issues");
+                table.Epilog("Documentation: https://github.com/scopagroup/claire#readme\n"
+                             "Bugs and questions: https://github.com/scopagroup/claire/issues");
                 table.PrintHelp(os, program, status == OptionTable::Status::HelpAll, OptionTable::HelpWidth(), UseColor(stdout));
             }
             std::cout << os.str() << std::flush;
@@ -574,7 +574,7 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
     t.Example("claire -r reference.nii.gz -t template.nii.gz -o out/ --save velocity,deformed-template",
               "register two images; write the velocity and the deformed template to out/");
     t.Example("claire -r reference.nii.gz -t template.nii.gz --beta-search binary",
-              "find beta: the smallest one for which det(grad(y)) stays in [0.25, 4]");
+              "find beta: the smallest one for which det(grad(y)) stays in [0.1, 10]");
     t.Example("mpirun -n 4 claire --synthetic 0 --grid-size 128",
               "a synthetic test problem (no input images) on a 128^3 grid, with 4 MPI ranks");
 
@@ -733,8 +733,8 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
         {"reduce",          "reduce beta by one order of magnitude until the\n"
                             "bound is reached (faster, less accurate)", search(PCONTREDUCESEARCH), {}},
     }).Deprecated("-train").Common();
-    t.Real("--jacobian-bound", &this->m_Monitor.detdgradbound, "lower bound b on det(grad(y)) (upper bound 1/b) for\n"
-           "--beta-search").Deprecated("-jbound").Common();
+    t.Real("--jacobian-bound", &this->m_Monitor.detdgradbound, "lower bound b on det(grad(y)) for --beta-search; the\n"
+           "upper bound is 1/b, so that the inverse map has det >= b, too").Deprecated("-jbound").Common();
     t.Value("--beta-target", "<dbl>", "continuation in beta (from --beta-init) down to this value,\n"
             "in (0, 1]; e.g., a beta found with --beta-search",
             [this](const std::string& v) {

@@ -36,5 +36,5 @@ $LAUNCH $bindir/claire-tools convert --input $datdir/brain01.nii.gz --format net
 ################################################################
 # This script is part of the C++ software
 #                        ---  CLAIRE  ---
-# For details see https://github.com/andreasmang/claire
+# For details see https://github.com/scopagroup/claire
 ################################################################

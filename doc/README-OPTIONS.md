@@ -82,7 +82,7 @@ The values of `--save` and `--log` can be combined: `--save velocity,deformed-te
 | `-beta-div <dbl>` | `--beta-div <dbl>` | |
 | `-distance <type>` | `--distance <type>` | `sl2`, `ncc` |
 | `-train <type>` | `--beta-search <type>` | `binary`, `binary-beta-div` (`binary2D`: also searches `--beta-div`), `reduce` |
-| `-jbound <dbl>` | `--jacobian-bound <dbl>` | lower bound on det(grad(y)) for `--beta-search` |
+| `-jbound <dbl>` | `--jacobian-bound <dbl>` | lower bound b on det(grad(y)) for `--beta-search` (default 0.1; upper bound 1/b) |
 | `-betacont <dbl>` | `--beta-target <dbl>` | continuation in beta down to this value |
 | `-betacont2D <dbl> <dbl>` | `--beta-target <dbl> --beta-div-target <dbl>` | continuation in both; old form still accepted |
 | `-betainit <dbl>` | `--beta-init <dbl>` | |

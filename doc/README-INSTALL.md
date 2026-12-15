@@ -25,14 +25,14 @@ The environment variables need to be sourced every time you log out of your comp
 
 ### Container (Docker, Apptainer) <a name="container"></a>
 
-Instead of building the dependencies and CLAIRE, you can build a container image with [container/Dockerfile](https://github.com/andreasmang/claire/blob/gpu/container/Dockerfile) (Docker) or [container/claire.def](https://github.com/andreasmang/claire/blob/gpu/container/claire.def) (Apptainer or Singularity, which most clusters provide). The image contains `claire`, `claire-tools`, `claire-test` and `claire-benchmark` with CUDA 12.9, Open MPI 4.1.8 (CUDA-aware), PETSc 3.21, nifticlib, PnetCDF (NetCDF files, `--format netcdf`) and `pyclaire` (Python, with NumPy and nibabel; [Running CLAIRE](README-RUNME.md#python)), built for the GPUs with compute capability 7.0 to 12.0 (V100, T4, A100, RTX A5000 and A6000, L40S, H100 and H200, B200, RTX PRO 6000 Blackwell), and the example images in `/opt/claire/data`. It needs an NVIDIA driver 535 or newer, and for Docker the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Build it from the root of the repository; no GPU is needed (about 15 minutes with 32 cores, 2.4 GB):
+Instead of building the dependencies and CLAIRE, you can build a container image with [container/Dockerfile](https://github.com/scopagroup/claire/blob/gpu/container/Dockerfile) (Docker) or [container/claire.def](https://github.com/scopagroup/claire/blob/gpu/container/claire.def) (Apptainer or Singularity, which most clusters provide). The image contains `claire`, `claire-tools`, `claire-test` and `claire-benchmark` with CUDA 12.9, Open MPI 4.1.8 (CUDA-aware), PETSc 3.21, nifticlib, PnetCDF (NetCDF files, `--format netcdf`) and `pyclaire` (Python, with NumPy and nibabel; [Running CLAIRE](README-RUNME.md#python)), built for the GPUs with compute capability 7.0 to 12.0 (V100, T4, A100, RTX A5000 and A6000, L40S, H100 and H200, B200, RTX PRO 6000 Blackwell), and the example images in `/opt/claire/data`. It needs an NVIDIA driver 535 or newer, and for Docker the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Build it from the root of the repository; no GPU is needed (about 15 minutes with 32 cores, 2.4 GB):
 
 ```bash
 docker build -f container/Dockerfile -t claire .     # Docker
 apptainer build claire.sif container/claire.def      # Apptainer (on a cluster: in a job, not on a login node)
 ```
 
-For fewer GPU types (a shorter build), give their compute capabilities: `docker build --build-arg GPU_VERSION=80,90 ...`, or for Apptainer, change `GPU_VERSION` in [container/build.sh](https://github.com/andreasmang/claire/blob/gpu/container/build.sh). Then run the programs in the container:
+For fewer GPU types (a shorter build), give their compute capabilities: `docker build --build-arg GPU_VERSION=80,90 ...`, or for Apptainer, change `GPU_VERSION` in [container/build.sh](https://github.com/scopagroup/claire/blob/gpu/container/build.sh). Then run the programs in the container:
 
 ```bash
 # Docker: the current folder is the working folder /data of the container
@@ -44,8 +44,9 @@ docker run --rm --gpus all --shm-size=1g claire mpirun -n 2 claire --synthetic 0
 apptainer exec --nv claire.sif claire -mr brain01.nii.gz -mt brain02.nii.gz -x out/ --save deformed-template
 apptainer exec --nv claire.sif mpirun -n 2 claire --synthetic 0 --grid-size 256                   # 2 GPUs
 
-# Apptainer with Slurm: start the programs with srun --mpi=pmi2, also on one GPU (one task per GPU)
-srun -n 1 --mpi=pmi2 apptainer exec --nv claire.sif claire -mr brain01.nii.gz -mt brain02.nii.gz -x out/
+# Apptainer with Slurm: start the programs with srun --mpi=pmi2, also on one GPU (one task per GPU);
+# -c 8: 8 CPU cores for the task, on which it compresses the .nii.gz outputs
+srun -n 1 -c 8 --mpi=pmi2 apptainer exec --nv claire.sif claire -mr brain01.nii.gz -mt brain02.nii.gz -x out/
 srun -n 4 --mpi=pmi2 apptainer exec --nv claire.sif claire --synthetic 0 --grid-size 512           # 4 GPUs
 ```
 
@@ -148,16 +149,16 @@ We provide functionality to build PETSc, niftilib, and zlip on your system (see 
 
 #### Step 1: Downloading and Installing Dependencies
 
-To download and compile the libraries we provide a `makefile` (see [deps/makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile)). Simply run `make` with this script in your command window to download *tarball* files of the libraries identified above.
+To download and compile the libraries we provide a `makefile` (see [deps/makefile](https://github.com/scopagroup/claire/blob/gpu/deps/makefile)). Simply run `make` with this script in your command window to download *tarball* files of the libraries identified above.
 
 ```bash
 cd deps
 make
 ```
 
-The *compressed* tarball files (i.e, `LIBRARY-NAME.tar.gz`) should remain located in or be added to the [deps](https://github.com/andreasmang/claire/tree/gpu/deps) folder. Make sure that all libraries are downloaded (the progress bar of `wget` should be full). To view the urls for the libraries you can take a look at the [deps/makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile). We provide additional information about these libraries [below](#depsinf). This also includes links to versions for these libraries that we have used to compile the GPU version of CLAIRE before.
+The *compressed* tarball files (i.e, `LIBRARY-NAME.tar.gz`) should remain located in or be added to the [deps](https://github.com/scopagroup/claire/tree/gpu/deps) folder. Make sure that all libraries are downloaded (the progress bar of `wget` should be full). To view the urls for the libraries you can take a look at the [deps/makefile](https://github.com/scopagroup/claire/blob/gpu/deps/makefile). We provide additional information about these libraries [below](#depsinf). This also includes links to versions for these libraries that we have used to compile the GPU version of CLAIRE before.
 
-The [makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile) has some optional parameters to configure the build. The parameters can be set by `make PARAMETER=value`. Multiple parameter-value pairs can be passed to the make command. The [makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile) to compile the dependencies has the following parameters.
+The [makefile](https://github.com/scopagroup/claire/blob/gpu/deps/makefile) has some optional parameters to configure the build. The parameters can be set by `make PARAMETER=value`. Multiple parameter-value pairs can be passed to the make command. The [makefile](https://github.com/scopagroup/claire/blob/gpu/deps/makefile) to compile the dependencies has the following parameters.
 
 | PARAMETER       | Description                                           | Default | Valid Values  |
 | --------------- | ----------------------------------------------------- | ------- | ------        |
@@ -180,7 +181,7 @@ For the GPU build, the makefile gives PETSc the CUDA headers and libraries expli
 
 #### Step 2: Setting Environment Variables
 
-Before you are able to compile and run CLAIRE you need to add *environment variables* to your system. When building the libraries a file called `env_source.sh` is created. This file should be located in the [debs](https://github.com/andreasmang/claire/tree/gpu/deps) subfolder. To add the environment variables temporarily (for the current session) to your system, do
+Before you are able to compile and run CLAIRE you need to add *environment variables* to your system. When building the libraries a file called `env_source.sh` is created. This file should be located in the [debs](https://github.com/scopagroup/claire/tree/gpu/deps) subfolder. To add the environment variables temporarily (for the current session) to your system, do
 
 ```bash
 source env_source.sh
@@ -196,7 +197,7 @@ Before you can build CLAIRE you need to
 * Make sure that you have installed all *dependencies* (see prior sections).
 * Make sure all paths and compilers needed in the `makefile` are available on your system, i.e. `mpicxx`, `nvcc`, and the dependencies.
 
-To inspect all options used in the `makefile` for CLAIRE (see [makefile](https://github.com/andreasmang/claire/blob/gpu/makefile)) do (in the top level directory):
+To inspect all options used in the `makefile` for CLAIRE (see [makefile](https://github.com/scopagroup/claire/blob/gpu/makefile)) do (in the top level directory):
 
 ```bash
 make VERBOSE=1 VVERBOSE=1 config
@@ -210,7 +211,7 @@ make -j 8 GPU_VERSION=80
 
 Use the compute capability of your GPU for `GPU_VERSION` (see [One Shot](#oneshot)). Code built for one GPU generation runs on GPUs of the same major version only; for example, `GPU_VERSION=80` runs on A100 and L40S (8.0 and 8.9), but not on H100 (9.0). If you build in parallel using `make -j` without a number, on certain systems to many threads will be used. This will result in compilation errors; give the number of parallel jobs explicitly, e.g., `make -j 8`.
 
-The [makefile](https://github.com/andreasmang/claire/blob/gpu/makefile) also contains optional parameters to configure the build. The parameters can be set by `make PARAMETER=value`. Multiple parameter-value pairs can be passed to the `make` command. The `makefile` to compile the dependencies has following parameters.
+The [makefile](https://github.com/scopagroup/claire/blob/gpu/makefile) also contains optional parameters to configure the build. The parameters can be set by `make PARAMETER=value`. Multiple parameter-value pairs can be passed to the `make` command. The `makefile` to compile the dependencies has following parameters.
 
 | PARAMETER      | Description                                           | Default | Valid Values  |
 | -------------- | ----------------------------------------------------- | ------- | ------        |
@@ -374,7 +375,7 @@ Several GPUs: on the `h200` nodes, all GPUs are connected by NVLink, and CLAIRE 
 * Kepler GPUs work with PETSc 3.12.4  (others not tested)
 * V100 (compute capability 7.0): CUDA 12.9 works; `nvcc` 12.9 notes that a future release will no longer compile for compute capability below 7.5 (the build suppresses this note with `-Wno-deprecated-gpu-targets`); stay with CUDA 12 for V100s
 * Compiling PETSc with CUDA support on nodes without GPUs fails unless `GPU_VERSION` is set, because PETSc's configure otherwise detects the GPU
-* PETSc's configure stops with `Unable to find cuda in default locations` or `--with-cuda-dir=... did not work`: the dependency makefile handles both (see [Step 1](#dependencies)). If you build PETSc yourself with CUDA 12.9 or newer, pass `--with-cuda-include='[$CUDA_HOME/include/nvtx3,$CUDA_HOME/include]'` and an explicit `--with-cuda-lib` list without `-lnvToolsExt` (see [deps/makefile](https://github.com/andreasmang/claire/blob/gpu/deps/makefile)), and add `-Wno-deprecated-gpu-targets` to the CUDA compiler (`--with-cudac`); otherwise newer `nvcc` versions print a warning that makes PETSc's configure checks fail
+* PETSc's configure stops with `Unable to find cuda in default locations` or `--with-cuda-dir=... did not work`: the dependency makefile handles both (see [Step 1](#dependencies)). If you build PETSc yourself with CUDA 12.9 or newer, pass `--with-cuda-include='[$CUDA_HOME/include/nvtx3,$CUDA_HOME/include]'` and an explicit `--with-cuda-lib` list without `-lnvToolsExt` (see [deps/makefile](https://github.com/scopagroup/claire/blob/gpu/deps/makefile)), and add `-Wno-deprecated-gpu-targets` to the CUDA compiler (`--with-cudac`); otherwise newer `nvcc` versions print a warning that makes PETSc's configure checks fail
 * `srun: error: PMK_KVS_Barrier duplicate request from task 0` when you start CLAIRE in an interactive Slurm session: start the binary with `srun --overlap -n 1 --mpi=pmix` (see [Executing CLAIRE](#execclaire))
 * `OPAL ERROR: Unreachable in file ext3x_client.c` and "The application appears to have been direct launched using "srun", but OMPI was not built with SLURM's PMI support" when you start a binary without a launcher in a Slurm job (`sbatch`): start it with `srun --mpi=pmix` (in an interactive session `srun --overlap -n 1 --mpi=pmix`) or `mpirun`; see [doc/examples/claire-slurm.sbatch](examples/claire-slurm.sbatch)
 * `error while loading shared libraries: libpetsc.so...` when you run a binary: source `deps/env_source.sh` and load the modules you built with

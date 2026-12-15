@@ -23,10 +23,21 @@
 
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <limits>
+#include <new>
+#include <vector>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+#ifdef REG_HAS_NIFTI
+#include <zlib.h>  // the parallel compression of .nii.gz files (WriteNiftiFile)
+#endif
 
 #include "ReadWriteReg.hpp"
 
@@ -94,6 +105,108 @@ static bool LoadNiftiData(nifti_image* image) {
     znzclose(fp);
     if (nread != ntot) {free(image->data); image->data = NULL; return false;}
     return true;
+}
+
+/********************************************************************
+ * @brief writes an image; 0, or the error (errno) if the file was
+ * not written. A single file (.nii, .nii.gz): nifticlib writes the
+ * header and the extensions, then the data are appended; in a
+ * compressed file (.nii.gz) in chunks of 4 MiB, each compressed by a
+ * thread into a gzip member of its own, at level 1. A file of
+ * concatenated gzip members is a valid gzip file (as pigz writes
+ * them; zlib's gzread, gzip, nibabel and Python's gzip read it as one
+ * stream). Previously nifticlib compressed on one thread at level 6
+ * (4 to 7 s for a float image of 256x300x256; 37 s for the 13 outputs
+ * of a registration of NIREP brains), and a failed write was only
+ * reported on stderr. Floating-point data compress to 74 to 92% at
+ * level 1 and level 6 alike. Other files (.hdr/.img): nifti_image_write
+ *******************************************************************/
+static int WriteNiftiFile(nifti_image* image) {
+    if (image->nifti_type != NIFTI_FTYPE_NIFTI1_1 || image->data == NULL || image->fname == NULL) {
+        nifti_image_write(image);  // reports its errors on stderr only
+        return 0;
+    }
+    const bool gz = nifti_is_gzfile(image->fname);
+    // the header and the extensions (2: without the data); NULL if the file cannot be opened or
+    // the header not written (in a .nii.gz file, nifticlib adds zeros up to the data)
+    errno = 0;
+    znzFile fp = nifti_image_write_hdr_img2(image, 2, "wb", NULL, NULL);
+    if (znz_isnull(fp)) return errno != 0 ? errno : EIO;
+    znzclose(fp);
+
+    errno = 0;
+    std::FILE* f = std::fopen(image->fname, "ab");
+    if (f == NULL) return errno != 0 ? errno : EIO;
+    int err = 0;
+    const size_t nbytes = static_cast<size_t>(image->nvox)*static_cast<size_t>(image->nbyper);
+    const unsigned char* src = static_cast<const unsigned char*>(image->data);
+
+    if (!gz) {
+        // the data start at iname_offset (the end of the header and the extensions)
+        long size = -1;
+        if (std::fseek(f, 0, SEEK_END) == 0) size = std::ftell(f);
+        if (size < 0 || size > static_cast<long>(image->iname_offset)) {
+            err = errno != 0 ? errno : EIO;
+        } else if (size < static_cast<long>(image->iname_offset)) {
+            const std::vector<unsigned char> zeros(static_cast<size_t>(image->iname_offset - size), 0);
+            if (std::fwrite(zeros.data(), 1, zeros.size(), f) != zeros.size()) err = errno != 0 ? errno : EIO;
+        }
+        if (err == 0 && std::fwrite(src, 1, nbytes, f) != nbytes) err = errno != 0 ? errno : EIO;
+    } else {
+        // the threads: the CPUs this task may use (its affinity mask; with Slurm: srun -c), at
+        // most 16 (16 threads compress about 8 times as fast as one); not --threads, which sets
+        // the OpenMP threads of the solver (1 by default)
+        int nthreads = 1;
+#ifdef _OPENMP
+        nthreads = std::max(1, std::min(omp_get_num_procs(), 16));
+#endif
+        const size_t chunk = static_cast<size_t>(4) << 20;
+        const long long nchunks = static_cast<long long>((nbytes + chunk - 1)/chunk);
+        // chunks compressed at a time (4 per thread): the memory is about 4 MiB per chunk
+        const long long batch = 4LL*nthreads;
+        std::vector<std::vector<unsigned char> > out(static_cast<size_t>(std::min(batch, nchunks)));
+        for (long long c0 = 0; c0 < nchunks && err == 0; c0 += batch) {
+            const long long c1 = std::min(c0 + batch, nchunks);
+            int nomem = 0, failed = 0;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) reduction(+:nomem, failed) num_threads(nthreads)
+#endif
+            for (long long c = c0; c < c1; ++c) {
+                const size_t off = static_cast<size_t>(c)*chunk;
+                const size_t len = std::min(chunk, nbytes - off);
+                std::vector<unsigned char>& buf = out[static_cast<size_t>(c - c0)];
+                z_stream zs;
+                zs.zalloc = Z_NULL; zs.zfree = Z_NULL; zs.opaque = Z_NULL;
+                // 15 + 16: a gzip header and trailer
+                if (deflateInit2(&zs, 1, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) {++nomem; continue;}
+                try {
+                    buf.resize(deflateBound(&zs, static_cast<uLong>(len)));
+                } catch (const std::bad_alloc&) {
+                    deflateEnd(&zs); ++nomem; continue;
+                }
+                zs.next_in = const_cast<Bytef*>(src + off);
+                zs.avail_in = static_cast<uInt>(len);
+                zs.next_out = buf.data();
+                zs.avail_out = static_cast<uInt>(buf.size());
+                if (deflate(&zs, Z_FINISH) == Z_STREAM_END) {
+                    buf.resize(zs.total_out);
+                } else {
+                    ++failed;
+                }
+                deflateEnd(&zs);
+            }
+            if (nomem > 0) {err = ENOMEM; break;}
+            if (failed > 0) {err = EIO; break;}
+            for (long long c = c0; c < c1 && err == 0; ++c) {
+                const std::vector<unsigned char>& buf = out[static_cast<size_t>(c - c0)];
+                if (std::fwrite(buf.data(), 1, buf.size(), f) != buf.size()) err = errno != 0 ? errno : EIO;
+            }
+        }
+    }
+    // a full disk can show up only here (the last buffer)
+    errno = 0;
+    if (std::fclose(f) != 0 && err == 0) err = errno != 0 ? errno : EIO;
+    return err;
 }
 
 /********************************************************************
@@ -848,17 +961,19 @@ PetscErrorCode ReadWriteReg::Write(Vec x) {
     ierr = Assert(x != NULL, "null pointer"); CHKERRQ(ierr);
     ierr = Assert(!this->m_FileName.empty(), "filename not set"); CHKERRQ(ierr);
 
-    // fail if the file cannot be written: the NIfTI library only prints a message and goes on
+    // fail if the file cannot be opened, with the reason (e.g., "No such file or directory" if
+    // the folder does not exist, "Is a directory")
     {
-        int rank = 0, writable = 1;
+        int rank = 0, status = 0;
         MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
         if (rank == 0) {
+            errno = 0;
             std::ofstream file(this->m_FileName.c_str(), std::ios::out | std::ios::app | std::ios::binary);
-            writable = file.is_open() ? 1 : 0;
+            if (!file.is_open()) status = errno != 0 ? errno : EIO;
         }
-        MPI_Bcast(&writable, 1, MPI_INT, 0, PETSC_COMM_WORLD);
-        if (!writable) {
-            ierr = ThrowError("cannot write " + this->m_FileName + " (does the folder exist?)"); CHKERRQ(ierr);
+        MPI_Bcast(&status, 1, MPI_INT, 0, PETSC_COMM_WORLD);
+        if (status != 0) {
+            ierr = ThrowError("cannot write " + this->m_FileName + ": " + std::strerror(status)); CHKERRQ(ierr);
         }
     }
 
@@ -1499,7 +1614,7 @@ PetscErrorCode ReadWriteReg::WriteNII(nifti_image** image, Vec x) {
     PetscErrorCode ierr;
     T* data = NULL;
     ScalarType *p_xc = NULL;
-    int nprocs, rank, rval, master = 0;
+    int nprocs, rank, rval, master = 0, status = 0;
     IntType nx[3], ng, nl;
     bool deleteimage = false;
     std::string msg;
@@ -1603,8 +1718,16 @@ PetscErrorCode ReadWriteReg::WriteNII(nifti_image** image, Vec x) {
         }  // for all procs
 
         // write image to file
-        nifti_image_write(*image);
+        status = WriteNiftiFile(*image);
     }  // if on master
+
+    // every rank stops if the file was not written, e.g., on a full disk (previously nifticlib
+    // only printed an error, and the exit code was 0)
+    rval = MPI_Bcast(&status, 1, MPI_INT, master, PETSC_COMM_WORLD);
+    ierr = MPIERRQ(rval); CHKERRQ(ierr);
+    if (status != 0) {
+        ierr = ThrowError("cannot write " + this->m_FileName + ": " + std::strerror(status)); CHKERRQ(ierr);
+    }
 
 
     if (deleteimage) {

@@ -43,6 +43,6 @@ $LAUNCH $bindir/claire-tools transport-image --velocity-x1 velocity-field-x1.nii
 ################################################################
 # This script is part of the C++ software
 #                        ---  CLAIRE  ---
-# For details see https://github.com/andreasmang/claire
+# For details see https://github.com/scopagroup/claire
 ################################################################
 

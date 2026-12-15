@@ -806,7 +806,7 @@ PetscErrorCode RegOpt::Initialize() {
     this->m_Monitor.detdgradmin = 0.0;
     this->m_Monitor.detdgradmax = 0.0;
     this->m_Monitor.detdgradmean = 0.0;
-    this->m_Monitor.detdgradbound = 2.5e-1;
+    this->m_Monitor.detdgradbound = 1e-1;   // --beta-search: det(grad(y)) in [0.1, 10] (previously 0.25)
     this->m_Monitor.detdgradenabled = false;
     this->m_Monitor.detdgradcomputed = false;
     this->m_Monitor.jval = 0.0;

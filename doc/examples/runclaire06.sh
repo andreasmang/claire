@@ -41,5 +41,5 @@ $LAUNCH $bindir/claire --reference $datdir/brain01.nii.gz --template $datdir/bra
 ################################################################
 # This script is part of the C++ software
 #                        ---  CLAIRE  ---
-# For details see https://github.com/andreasmang/claire
+# For details see https://github.com/scopagroup/claire
 ################################################################

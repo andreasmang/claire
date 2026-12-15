@@ -19,9 +19,9 @@ authors:
     email: andreas.mang@tufts.edu
   - given-names: Miriam
     family-names: Schulte
-repository-code: "https://github.com/andreasmang/claire"
-url: "https://andreasmang.github.io/claire/"
-version: v0.09e
+repository-code: "https://github.com/scopagroup/claire"
+url: "https://scopagroup.github.io/claire/"
+version: v0.09f
 date-released: 2026-12-15
 preferred-citation:
   type: article
