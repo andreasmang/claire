@@ -973,7 +973,7 @@ PetscErrorCode ReadWriteReg::Write(Vec x) {
         }
         MPI_Bcast(&status, 1, MPI_INT, 0, PETSC_COMM_WORLD);
         if (status != 0) {
-            ierr = ThrowError("cannot write " + this->m_FileName + ": " + std::strerror(status)); CHKERRQ(ierr);
+            ierr = ThrowCollectiveError("cannot write " + this->m_FileName + ": " + std::strerror(status)); CHKERRQ(ierr);
         }
     }
 
@@ -1726,7 +1726,7 @@ PetscErrorCode ReadWriteReg::WriteNII(nifti_image** image, Vec x) {
     rval = MPI_Bcast(&status, 1, MPI_INT, master, PETSC_COMM_WORLD);
     ierr = MPIERRQ(rval); CHKERRQ(ierr);
     if (status != 0) {
-        ierr = ThrowError("cannot write " + this->m_FileName + ": " + std::strerror(status)); CHKERRQ(ierr);
+        ierr = ThrowCollectiveError("cannot write " + this->m_FileName + ": " + std::strerror(status)); CHKERRQ(ierr);
     }
 
 

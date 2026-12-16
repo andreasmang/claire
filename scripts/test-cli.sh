@@ -584,18 +584,28 @@ contains tools-nofolder-file err "the output folder '$work/nofolder/' does not e
 
 # a file that cannot be written stops with exit code 1 and the reason (12/2026; previously
 # nifticlib printed an error, and the exit code was 0): a folder in place of the file, and a full
-# disk (/dev/full, Linux) for .nii.gz and .nii (the data appended to the header of nifticlib)
+# disk (/dev/full, Linux) for .nii.gz and .nii (the data appended to the header of nifticlib). Every
+# task knows the error, so the programs end MPI and exit with code 1 without MPI_Abort and print
+# one line without PETSc's trace back (12/2026; with srun --mpi=pmi2, as the container images need,
+# MPI_Abort gave exit code 143)
+notrace() {
+  ! grep -q "PETSC ERROR" "$logs/$1.err"
+  check $? "$1: PETSc's trace back in $logs/$1.err (expected one line)"
+}
 mkdir -p "$work/unwritable/velocity-field-x1.nii.gz"
 run claire-unwritable 1 claire --synthetic 0 --grid-size 16 --newton-max-iter 1 --save velocity -o "$work/unwritable"
-contains claire-unwritable err "cannot write $work/unwritable/velocity-field-x1.nii.gz: Is a directory"
+contains claire-unwritable err "error: cannot write $work/unwritable/velocity-field-x1.nii.gz: Is a directory"
+notrace claire-unwritable
 if [[ -c /dev/full && -w /dev/full ]]; then
   mkdir -p "$work/full"
   ln -sf /dev/full "$work/full/velocity-field-x1.nii.gz"
   run claire-diskfull 1 claire --synthetic 0 --grid-size 16 --newton-max-iter 1 --save velocity -o "$work/full"
-  contains claire-diskfull err "cannot write $work/full/velocity-field-x1.nii.gz: No space left on device"
+  contains claire-diskfull err "error: cannot write $work/full/velocity-field-x1.nii.gz: No space left on device"
+  notrace claire-diskfull
   ln -sf /dev/full "$work/full/t.nii"
   run tools-diskfull 1 claire-tools transport-image --input "$image" "${vel[@]}" --output-file "$work/full/t.nii"
-  contains tools-diskfull err "cannot write $work/full/t.nii: No space left on device"
+  contains tools-diskfull err "error: cannot write $work/full/t.nii: No space left on device"
+  notrace tools-diskfull
 fi
 # an uncompressed .nii file holds the same bytes as the .nii.gz file decompressed
 run tools-transport-nii 0 claire-tools transport-image --input "$image" "${vel[@]}" --output-file "$work/tools/transported.nii"

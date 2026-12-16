@@ -157,6 +157,11 @@ petsc: petsc-lite-$(BUILD_PETSC).tar.gz
 	rm -rf $(BUILD_DIR)/src/petsc
 	mkdir -p $(BUILD_DIR)/src/petsc
 	tar -xzf petsc-lite-$(BUILD_PETSC).tar.gz -C $(BUILD_DIR)/src/petsc --strip-components=1
+	# PETSc 3.21 takes the smallest GPU type of --with-cuda-arch as text (of 70,...,100,120: 100), and
+	# its error messages then warn that the GPU (e.g., 86) is older than PETSc was configured for and
+	# should be added: the smallest by number instead (12/2026; the build itself is the same)
+	sed -i.orig 's/min(self.cudaArchList())/min(self.cudaArchList(), key=lambda a: (len(a), a))/' \
+	    $(BUILD_DIR)/src/petsc/config/BuildSystem/config/packages/cuda.py
 	@echo "================================================================================"
 	cd $(BUILD_DIR)/src/petsc; ./configure --prefix=$(BUILD_DIR) $(PETSC_OPTIONS) PETSC_DIR=$(BUILD_DIR)/src/petsc PETSC_ARCH=$(PETSC_ARCH)
 	@echo "================================================================================"

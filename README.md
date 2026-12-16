@@ -36,10 +36,10 @@ make -j 8 GPU_VERSION=80                                          # bin/claire, 
 
 `GPU_VERSION` is the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S and 90 for H100. Tested with CUDA 12.9 on V100, T4, A100, RTX A5000, L40S, H200 and RTX PRO 6000 Blackwell (v0.09f). Run `source deps/env_source.sh` in every new shell. On clusters with Slurm, build and run on a GPU node and start the programs with `srun` (see the [installation guide](doc/README-INSTALL.md); a batch job for several GPUs: [doc/examples/claire-slurm.sbatch](doc/examples/claire-slurm.sbatch)).
 
-Or build a container image with Docker or Apptainer, which needs no MPI, PETSc or CUDA toolkit on your system:
+Or use the container image (Docker or Apptainer), which needs no MPI, PETSc or CUDA toolkit on your system, only an NVIDIA driver:
 
 ```bash
-apptainer build claire.sif container/claire.def                 # or: docker build -f container/Dockerfile -t claire .
+apptainer pull claire.sif docker://ghcr.io/scopagroup/claire:latest   # or: docker pull ghcr.io/scopagroup/claire:latest
 apptainer exec --nv claire.sif claire --synthetic 0
 ```
 

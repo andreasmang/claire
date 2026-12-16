@@ -70,8 +70,17 @@ PetscErrorCode MPIERRQ(int);
 /*! out of GPU memory: a message with advice, exit code 1 on every task (what: the allocation) */
 void ExitOutOfGPUMemory(const char* what);
 
-/*! error handler of PETSc: out of GPU memory (ExitOutOfGPUMemory), else PETSc's trace back */
+/*! error handler of PETSc: out of GPU memory (ExitOutOfGPUMemory), an error of every task
+    (ThrowCollectiveError: its message once), else PETSc's trace back */
 PetscErrorCode SetErrorHandler();
+
+/*! the error code of ThrowCollectiveError (outside PETSc's error codes) */
+const PetscErrorCode kCollectiveError = 1001;
+
+/*! an error that every MPI task reaches (e.g., the status of a file that rank 0 wrote, broadcast to
+    every task): "error: <msg>" once, without PETSc's trace back; in main(), CHKERRMAIN then ends
+    PETSc and MPI and returns exit code 1 */
+PetscErrorCode ThrowCollectiveError(const std::string& msg);
 #ifdef REG_HAS_PNETCDF
 PetscErrorCode NCERRQ(int);
 #endif
@@ -293,5 +302,15 @@ inline bool OnMaster() {
 
 
 
+
+/*! in main() in place of CHKERRQ: an error of every task (reg::ThrowCollectiveError) ends PETSc
+    and MPI and returns exit code 1; any other error goes to PETSc, which calls MPI_Abort in main()
+    (exit code 1 with srun --mpi=pmix; with srun --mpi=pmi2, as the container images need, Slurm ends
+    the job step instead: exit code 143, as PMI2 passes no exit code for an abort) */
+#define CHKERRMAIN(ierr) do { \
+    const PetscErrorCode ierr_main_ = (ierr); \
+    if (ierr_main_ == reg::kCollectiveError) {reg::Finalize(); return reg::kExitRuntimeError;} \
+    CHKERRQ(ierr_main_); \
+} while (0)
 
 #endif  // _CLAIREUTILS_HPP_

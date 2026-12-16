@@ -565,12 +565,37 @@ void ExitOutOfGPUMemory(const char* what) {
 
 
 /********************************************************************
+ * @brief an error that every MPI task reaches: the error handler prints
+ * "error: <msg>" once; the programs then exit with code 1 without
+ * MPI_Abort (CHKERRMAIN in main), pyclaire raises RuntimeError
+ *******************************************************************/
+PetscErrorCode ThrowCollectiveError(const std::string& msg) {
+    return PetscError(PETSC_COMM_WORLD, __LINE__, PETSC_FUNCTION_NAME, __FILE__, kCollectiveError,
+                      PETSC_ERROR_INITIAL, "%s", msg.c_str());
+}
+
+
+
+
+/********************************************************************
  * @brief the error handler of PETSc for the programs: out of GPU memory
  * (an allocation of PETSc, or CHKERRCUDA) stops with ExitOutOfGPUMemory;
  * every other error goes to PETSc's trace back
  *******************************************************************/
 static PetscErrorCode ErrorHandler(MPI_Comm comm, int line, const char* fun, const char* file, PetscErrorCode n,
                                    PetscErrorType p, const char* mess, void* ctx) {
+    // an error of every task (ThrowCollectiveError): the message once (rank 0), no trace back
+    if (n == kCollectiveError) {
+        if (p == PETSC_ERROR_INITIAL) {
+            int rank = 0;
+            MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+            if (rank == 0) {
+                fprintf(stderr, "error: %s\n", mess != NULL ? mess : "?");
+                fflush(stderr);
+            }
+        }
+        return n;
+    }
     if (p == PETSC_ERROR_INITIAL && (n == PETSC_ERR_GPU || n == PETSC_ERR_GPU_RESOURCE) && mess != NULL
         && (std::strstr(mess, "out of memory") != NULL || std::strstr(mess, "ALLOC_FAILED") != NULL)) {
         const std::string what = std::string("in ") + (fun != NULL ? fun : "?");

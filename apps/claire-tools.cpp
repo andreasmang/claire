@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
     // initialize petsc (user is not allowed to set petsc options)
     ierr = PetscInitialize(0, reinterpret_cast<char***>(NULL),
                               reinterpret_cast<char*>(NULL),
-                              reinterpret_cast<char*>(NULL)); CHKERRQ(ierr);
+                              reinterpret_cast<char*>(NULL)); CHKERRMAIN(ierr);
 #ifdef REG_HAS_CUDA
 #if PETSC_VERSION_GE(3,14,0)
 #if PETSC_VERSION_GE(3,17,0)
@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
 #endif
 #endif
     // out of GPU memory: a message with advice and exit code 1 (reg::ExitOutOfGPUMemory)
-    ierr = reg::SetErrorHandler(); CHKERRQ(ierr);
+    ierr = reg::SetErrorHandler(); CHKERRMAIN(ierr);
 
     PetscFunctionBegin;
 
@@ -87,45 +87,45 @@ int main(int argc, char **argv) {
     // (exit code 0) or for invalid options (error message, exit code 2)
     try {regopt = new reg::RegToolsOpt(argc, argv);}
     catch (std::bad_alloc&) {
-        ierr = reg::ThrowError("allocation failed"); CHKERRQ(ierr);
+        ierr = reg::ThrowError("allocation failed"); CHKERRMAIN(ierr);
     } catch (const reg::OptionExit& e) {
-        ierr = reg::Finalize(); CHKERRQ(ierr);
+        ierr = reg::Finalize(); CHKERRMAIN(ierr);
         return e.Code();
     } catch (const reg::OptionError& e) {
         reg::PrintOptionError(e);
-        ierr = reg::Finalize(); CHKERRQ(ierr);
+        ierr = reg::Finalize(); CHKERRMAIN(ierr);
         return reg::kExitUsage;
     }
 
     if (regopt->m_RegToolFlags.computedeffields) {
-        ierr = ComputeDefFields(regopt); CHKERRQ(ierr);
+        ierr = ComputeDefFields(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.resample) {
-        ierr = Resample(regopt); CHKERRQ(ierr);
+        ierr = Resample(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.deformimage) {
-        ierr = TransportImage(regopt); CHKERRQ(ierr);
+        ierr = TransportImage(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.tprobmaps) {
-        ierr = TransportProbabilityMaps(regopt); CHKERRQ(ierr);
+        ierr = TransportProbabilityMaps(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.tlabelmap) {
-        ierr = TransportLabelMap(regopt); CHKERRQ(ierr);
+        ierr = TransportLabelMap(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.computeravensmap) {
-        ierr = ComputeRavenMap(regopt); CHKERRQ(ierr);
+        ierr = ComputeRavenMap(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.computeresidual) {
-        ierr = ComputeResidual(regopt); CHKERRQ(ierr);
+        ierr = ComputeResidual(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.computeerror) {
-        ierr = ComputeError(regopt); CHKERRQ(ierr);
+        ierr = ComputeError(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.computesynvel) {
-        ierr = ComputeSynVel(regopt); CHKERRQ(ierr);
+        ierr = ComputeSynVel(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.convert) {
-        ierr = ConvertData(regopt); CHKERRQ(ierr);
+        ierr = ConvertData(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.applysmoothing) {
-        ierr = ApplySmoothing(regopt); CHKERRQ(ierr);
+        ierr = ApplySmoothing(regopt); CHKERRMAIN(ierr);
     } else if (regopt->m_RegToolFlags.computeanalytics) {
-        ierr = AnalyzeScalarField(regopt); CHKERRQ(ierr);
+        ierr = AnalyzeScalarField(regopt); CHKERRMAIN(ierr);
     }
 
     // clean up
     if (regopt != NULL) {delete regopt; regopt = NULL;}
-    ierr = reg::Finalize(); CHKERRQ(ierr);
+    ierr = reg::Finalize(); CHKERRMAIN(ierr);
 
     return 0;
 }
