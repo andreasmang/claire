@@ -19,7 +19,7 @@ make -j 8 GPU_VERSION=80
 
 Set `GPU_VERSION` to the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S, or 90 for H100 and H200 (see [NVIDIA's list](https://developer.nvidia.com/cuda-gpus)). If you leave it out, PETSc's configure detects the GPU itself and therefore has to run on a node with a GPU. On clusters that use Slurm, start the binaries with `srun` (see [Executing CLAIRE](#execclaire)).
 
-Tested GPUs (12/2026, v0.09b to v0.09e, CUDA 12.9, GCC 12.4, OpenMPI 4.1.8; the dependencies, the build and `make test` as described here, from a fresh clone; v0.09e with PnetCDF and `pyclaire`, so that `make test` also checks NetCDF files and the Python bindings): V100 (`GPU_VERSION=70`), T4 (75), A100 (80), RTX A5000 (86), L40S (89), H200 (90) and RTX PRO 6000 Blackwell (120). The example registration of doc/data gave the same result on all of them. For the V100 (and older GPUs), a future CUDA release will not compile anymore (CUDA 12.9 announces it; the build silences this note); with CUDA 12.9 the build works.
+Tested GPUs (12/2026, v0.09b to v0.09f, CUDA 12.9, GCC 12.4, OpenMPI 4.1.8; the dependencies, the build and `make test` as described here, from a fresh clone; v0.09e and v0.09f with PnetCDF and `pyclaire`, so that `make test` also checks NetCDF files and the Python bindings): V100 (`GPU_VERSION=70`), T4 (75), A100 (80), RTX A5000 (86), L40S (89), H200 (90) and RTX PRO 6000 Blackwell (120). The example registration of doc/data gave the same result on all of them. For the V100 (and older GPUs), a future CUDA release will not compile anymore (CUDA 12.9 announces it; the build silences this note); with CUDA 12.9 the build works.
 
 The environment variables need to be sourced every time you log out of your computer or start a new bash (`source env_source.sh`). As an alternative, you can add the content of `env_source.sh` (for example) to your `.bashrc` or `.bash_profile`.
 
@@ -101,7 +101,7 @@ In this section we provide a more detailed description of the installation proce
 
 |Test   | Compiler  | MPI            | CUDA | PETSc  | CPU    | GPU   | System       |
 |---    |---------- |-----           |------|------- |---     |---    |---           |
-|v0.09c to v0.09e (12/2026)| GCC 12.4  | OpenMPI 4.1.8  | 12.9 | 3.21.0 | x86_64 | GV100, TU104, GA100, GA102, AD102, GH100, GB202 (V100, T4, A100, RTX A5000, L40S, H200, RTX PRO 6000 Blackwell) | Rocky Linux 9.6 (Tufts HPC) |
+|v0.09c to v0.09f (12/2026)| GCC 12.4  | OpenMPI 4.1.8  | 12.9 | 3.21.0 | x86_64 | GV100, TU104, GA100, GA102, AD102, GH100, GB202 (V100, T4, A100, RTX A5000, L40S, H200, RTX PRO 6000 Blackwell) | Rocky Linux 9.6 (Tufts HPC) |
 |11/2026| GCC 12.4  | OpenMPI 4.1.8  | 12.9 | 3.21.0 | x86_64 | GA100 | Rocky Linux 9.6 (Tufts HPC) |
 |b5213fa| GCC 9.3   | OpenMPI 4.0.3  | 11.0 | 3.14.2 | x86_64 | GA102 | Ubuntu 20.04 |
 |6f40316| GCC 9.3   | OpenMPI 4.0.3  | 11.1 | 3.14.2 | x86_64 | GK110 | Ubuntu 20.04 |
@@ -354,7 +354,7 @@ srun --overlap -n 1 --mpi=pmix ./bin/claire --synthetic 0 --grid-size 128
 
 GPU types on the cluster and the matching `GPU_VERSION` (build the dependencies and CLAIRE for the GPU you run on):
 
-| GPU (`--gres=gpu:<type>:1`) | GPU_VERSION | tested (v0.09e) |
+| GPU (`--gres=gpu:<type>:1`) | GPU_VERSION | tested (v0.09f) |
 | ---                         | ---         | ---             |
 | `v100`                      | 70          | yes             |
 | `t4`                        | 75          | yes             |
