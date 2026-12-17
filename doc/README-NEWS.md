@@ -1,5 +1,16 @@
 # CLAIRE: News Feed
 
+* 12/2026 Release v0.09h (the changes below, since v0.09g): NCC with a mask and with scale continuation. In the GPU build, `--distance ncc` with `--mask` computed the distance from uninitialized values and did not use the mask for the gradient and the Hessian; `--distance ncc` with `--scale-continuation` did not converge; and `--scale-continuation` ignored `--mask` for all distances.
+
+* 12/2026 NCC (v0.09h):
+    * `--distance ncc` with `--mask`: the correlation of the inner product weighted by the mask (means, variances and covariance weighted by the mask), with its gradient and Hessian. Previously, in the GPU build, the scale and the distance came from uninitialized values, and the mask was not used for the gradient and the Hessian. The gradient and Hessian checks of `claire-test` include `sl2` and `ncc` with a mask.
+    * The sums of NCC are accumulated in double precision. In single precision, the variances of images of almost constant intensity (e.g., heavily smoothed) lost all their digits, and the distance became negative. Without a mask, results change in about the fifth digit.
+    * The Hessian of NCC includes the mean of the incremental state, which was missing (it is zero only if the flow preserves the mean of the image, e.g., for div(v) = 0).
+
+* 12/2026 Scale continuation (v0.09h):
+    * With `--scale-continuation`, the distance is set up for the smoothed images of each level. The scale of `ncc` (for the input images, its value is that of `sl2`) was computed from the images of the first level only: at the later levels the gradient was about 1000 times smaller, and the solver stopped without iterating. On the 32^3 test of the command line tests, the relative mismatch of `ncc` is 0.091 (previously -2.8e-5, a negative distance), and 0.27 with a mask (previously 0.99).
+    * `--mask` is used with `--scale-continuation`; previously it was ignored, for all distances. (With `--synthetic`, `--mask` is still ignored; the mask needs images from files.)
+
 * 12/2026 Release v0.09g (the changes below, since v0.09f): container images on GitHub's registry, and errors in the containers. The container image of each release can be downloaded instead of built, `apptainer pull claire.sif docker://ghcr.io/scopagroup/claire:latest` (or `docker pull`); GitHub Actions builds and publishes it when a release is tagged. An error that every MPI task reaches, such as a file that cannot be written, stops `claire` and `claire-tools` with one line and exit code 1, also with `srun --mpi=pmi2` in the containers (previously PETSc's trace back and, there, exit code 143). In builds for several GPU types, such as the images, PETSc's error messages no longer warn wrongly about the GPU type. Tested on A100 GPUs (1 and 2) and, with an image built from the same source, on A100 and RTX A5000 GPUs (1 and 2).
 
 * 12/2026 Container images on GitHub's registry (v0.09g):

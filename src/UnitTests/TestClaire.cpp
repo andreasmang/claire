@@ -485,22 +485,27 @@ PetscErrorCode TestForwardSolver(UnitTestOpt *m_Opt) {
 /********************************************************************
  * the models of the derivative checks: distance measure, regularization
  * norm and registration model, named as on the command line
- * (--distance, --regularization). The first is the default of claire.
+ * (--distance, --regularization), and whether the distance has a mask
+ * (--mask; ComputeSyntheticMask). The first is the default of claire.
  *******************************************************************/
 struct Model {
   const char* name;
   DMType distance;
   RegNormType norm;
   RegModel model;
+  bool masked;
 };
 static const Model kModels[] = {
-  {"sl2, h1-seminorm-div", SL2, H1SN, RELAXEDSTOKES},
-  {"sl2, h1-seminorm",     SL2, H1SN, COMPRESSIBLE},
-  {"sl2, h1-norm",         SL2, H1,   COMPRESSIBLE},
-  {"sl2, h2-seminorm",     SL2, H2SN, COMPRESSIBLE},
-  {"sl2, h2-norm",         SL2, H2,   COMPRESSIBLE},
-  {"ncc, h1-seminorm-div", NCC, H1SN, RELAXEDSTOKES},
-  {"ncc, h2-seminorm",     NCC, H2SN, COMPRESSIBLE},
+  {"sl2, h1-seminorm-div", SL2, H1SN, RELAXEDSTOKES, false},
+  {"sl2, h1-seminorm",     SL2, H1SN, COMPRESSIBLE,  false},
+  {"sl2, h1-norm",         SL2, H1,   COMPRESSIBLE,  false},
+  {"sl2, h2-seminorm",     SL2, H2SN, COMPRESSIBLE,  false},
+  {"sl2, h2-norm",         SL2, H2,   COMPRESSIBLE,  false},
+  {"ncc, h1-seminorm-div", NCC, H1SN, RELAXEDSTOKES, false},
+  {"ncc, h2-seminorm",     NCC, H2SN, COMPRESSIBLE,  false},
+  {"sl2 with mask, h1-seminorm-div", SL2, H1SN, RELAXEDSTOKES, true},
+  {"ncc with mask, h1-seminorm-div", NCC, H1SN, RELAXEDSTOKES, true},
+  {"ncc with mask, h2-seminorm",     NCC, H2SN, COMPRESSIBLE,  true},
 #ifndef REG_HAS_CUDA
   // not available in the GPU build (rejected by claire)
   {"sl2, h1-seminorm-stokes", SL2, H1SN, STOKES},
@@ -526,6 +531,30 @@ static PetscErrorCode AllocateModel(CLAIRE*& registration, RegOpt* m_Opt, const 
 }
 
 /********************************************************************
+ * @brief a smooth mask in [0, 1]: w(x) = prod_i (1 - cos(x_i))/2, 1 in
+ * the center of the domain [0, 2 pi)^3 and 0 on its boundary
+ *******************************************************************/
+static PetscErrorCode ComputeSyntheticMask(Vec mask, RegOpt* m_Opt) {
+  PetscErrorCode ierr = 0;
+  ScalarType* p_w = nullptr;
+  PetscFunctionBegin;
+  ierr = VecGetArray(mask, &p_w); CHKERRQ(ierr);
+  for (IntType i1 = 0; i1 < m_Opt->m_Domain.isize[0]; ++i1) {
+    for (IntType i2 = 0; i2 < m_Opt->m_Domain.isize[1]; ++i2) {
+      for (IntType i3 = 0; i3 < m_Opt->m_Domain.isize[2]; ++i3) {
+        const ScalarType x1 = m_Opt->m_Domain.hx[0]*static_cast<ScalarType>(i1 + m_Opt->m_Domain.istart[0]);
+        const ScalarType x2 = m_Opt->m_Domain.hx[1]*static_cast<ScalarType>(i2 + m_Opt->m_Domain.istart[1]);
+        const ScalarType x3 = m_Opt->m_Domain.hx[2]*static_cast<ScalarType>(i3 + m_Opt->m_Domain.istart[2]);
+        const IntType i = reg::GetLinearIndex(i1, i2, i3, m_Opt->m_Domain.isize);
+        p_w[i] = 0.125*(1.0 - cos(x1))*(1.0 - cos(x2))*(1.0 - cos(x3));
+      }
+    }
+  }
+  ierr = VecRestoreArray(mask, &p_w); CHKERRQ(ierr);
+  PetscFunctionReturn(ierr);
+}
+
+/********************************************************************
  * @brief derivative check of one model at a velocity with a non-zero
  * mismatch: the reference is the template transported by the synthetic
  * velocity. hessian = false: relerr = worst |fd/(w'g) - 1| along the
@@ -541,10 +570,17 @@ static PetscErrorCode DerivativeCheck(RegOpt* m_Opt, const Model& model, bool he
   reg::ScaField* mR = nullptr;
   reg::VecField* v = nullptr;
   reg::CLAIRE* registration = nullptr;
+  Vec mask = nullptr;
   relerr = 0;
   relerrgrad = 0;
 
   ierr = AllocateModel(registration, m_Opt, model); CHKERRQ(ierr);
+  if (model.masked) {
+    // the solver keeps a reference to the mask (freed below, after the solver)
+    ierr = VecCreate(mask, m_Opt->m_Domain.nl, m_Opt->m_Domain.ng); CHKERRQ(ierr);
+    ierr = ComputeSyntheticMask(mask, m_Opt); CHKERRQ(ierr);
+    ierr = registration->SetMask(mask); CHKERRQ(ierr);
+  }
   ierr = AllocateOnce(v, m_Opt); CHKERRQ(ierr);
   ierr = AllocateOnce(m, m_Opt); CHKERRQ(ierr);
   ierr = AllocateOnce(mR, m_Opt); CHKERRQ(ierr);
@@ -570,6 +606,9 @@ static PetscErrorCode DerivativeCheck(RegOpt* m_Opt, const Model& model, bool he
   ierr = Free(mR); CHKERRQ(ierr);
   ierr = Free(v); CHKERRQ(ierr);
   ierr = Free(registration); CHKERRQ(ierr);
+  if (mask != nullptr) {
+    ierr = VecDestroy(&mask); CHKERRQ(ierr);
+  }
 
   PetscFunctionReturn(ierr);
 }
@@ -665,7 +704,7 @@ static PetscErrorCode RegularizationChecks(RegOpt* m_Opt, double tol) {
   for (const auto& scheme : schemes) {
     m_Opt->m_Diff.diffPDE = scheme.type;
     for (const Model& model : kModels) {
-      if (model.distance != SL2) continue;
+      if (model.distance != SL2 || model.masked) continue;
       ScalarType relerr = 0;
       ierr = RegularizationCheck(m_Opt, model, relerr); CHKERRQ(ierr);
       const std::string name = std::string("objective (") + model.name + ", " + scheme.name + "): |R - v'g/2| / R";

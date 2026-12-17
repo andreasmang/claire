@@ -1652,6 +1652,10 @@ PetscErrorCode CLAIREInterface::RunSolverScaleCont() {
     // set images
     ierr = this->m_RegProblem->SetReferenceImage(mR); CHKERRQ(ierr);
     ierr = this->m_RegProblem->SetTemplateImage(mT); CHKERRQ(ierr);
+    // the mask (previously not used with --scale-continuation)
+    if (this->m_IsMaskSet) {
+        ierr = this->m_RegProblem->SetMask(this->m_Mask); CHKERRQ(ierr);
+    }
 
     // set up the solver of the registration problem (transport problem, trajectories) before the
     // first solve, as RunSolver does (for image files it was set up only during the first solve)
@@ -1697,6 +1701,10 @@ PetscErrorCode CLAIREInterface::RunSolverScaleCont() {
                << sigma[0] << "," << sigma[1] << "," << sigma[2] << ")";
             ierr = this->DispLevelMsg(ss.str(), rank); CHKERRQ(ierr);
             ss.str(std::string()); ss.clear();
+
+            // set up the distance measure for the images of this level: the scale of ncc
+            // (D_SL2/D_NCC of the images) was computed from the images of the first level only
+            this->m_Opt->m_Distance.reset = true;
 
             // compute gradient, distance measure, and initial objective
             // value for zero velocity field, but updated images

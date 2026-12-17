@@ -22,6 +22,8 @@
 #include "thrust/device_ptr.h"
 #include "thrust/reduce.h"
 #include "thrust/execution_policy.h"
+#include "thrust/transform_reduce.h"
+#include "thrust/iterator/counting_iterator.h"
 #include "cublas_v2.h"
 
 __global__ void VecSubMulGPU(ScalarType *pL, const ScalarType *pW, const ScalarType *pWts,
@@ -290,187 +292,121 @@ PetscErrorCode FinalConditionSL2::ComputeFinalConditionMaskIAE(bool inplace) {
 ////////////////////////////////////////////////////////////////////////
 //> NCC Distance metric routines 
 ///////////////////////////////////////////////////////////////////////
-// (n: the number of values; the grid of the kernels is rounded up to whole blocks)
-__global__ void FinalConditionAENCC_kernel (ScalarType *pL, const ScalarType *pMr, const ScalarType *pM, ScalarType const1, ScalarType const2, ScalarType mean_m1, ScalarType mean_mR, IntType n) {
-  int i = threadIdx.x + blockIdx.x*blockDim.x;
-  if (i < n) pL[i] = const1*(pMr[i]-mean_mR) - const2*(pM[i]-mean_m1);
+// The sums of the NCC (NCCSums) are accumulated in double: the (co)variances are differences of
+// sums (aa - a a/w), which lost all digits in single precision for images of almost constant
+// intensity (e.g. smoothed with --scale-continuation, where the distance became negative).
+// pW: the mask (--mask; one value per grid point, the same for all components) or null (w = 1).
+// The final conditions (n = nl*nc values; the grid of the kernels is rounded up to whole blocks)
+// are those of the NCC of the inner product weighted by the mask, times the mask; pMLtilde may be
+// pLtilde (in place). mean_mtilde: the derivative of m1 - mean(m1) is mtilde - mean(mtilde)
+// (previously the mean was missing; it is 0 only if the flow preserves the mean, e.g. div(v) = 0)
+__global__ void FinalConditionAENCC_kernel (ScalarType *pL, const ScalarType *pW, const ScalarType *pMr, const ScalarType *pM, ScalarType const1, ScalarType const2, ScalarType mean_m1, ScalarType mean_mR, IntType nl, IntType n) {
+  IntType k = static_cast<IntType>(threadIdx.x) + static_cast<IntType>(blockIdx.x)*blockDim.x;
+  if (k < n) {
+    const ScalarType w = (pW != nullptr) ? pW[k % nl] : ScalarType(1);
+    pL[k] = w*(const1*(pMr[k]-mean_mR) - const2*(pM[k]-mean_m1));
+  }
+}
+__global__ void FinalConditionIAENCC_kernel (ScalarType *pLtilde, const ScalarType *pW, const ScalarType *pMr, const ScalarType *pM, const ScalarType *pMLtilde, ScalarType const1tilde, ScalarType const3tilde, ScalarType const5, ScalarType mean_m1, ScalarType mean_mR, ScalarType mean_mtilde, IntType nl, IntType n) {
+  IntType k = static_cast<IntType>(threadIdx.x) + static_cast<IntType>(blockIdx.x)*blockDim.x;
+  if (k < n) {
+    const ScalarType w = (pW != nullptr) ? pW[k % nl] : ScalarType(1);
+    pLtilde[k] = w*(const1tilde*(pMr[k]-mean_mR) + const3tilde*(pM[k]-mean_m1) - const5*(pMLtilde[k]-mean_mtilde));
+  }
 }
 
-__global__ void FinalConditionIAENCC_kernel (ScalarType *pMLtilde, const ScalarType *pMr, const ScalarType *pM, ScalarType const1tilde, ScalarType const3tilde, ScalarType const5, ScalarType mean_m1, ScalarType mean_mR, IntType n) {
-  int i = threadIdx.x + blockIdx.x*blockDim.x;
-  if (i < n) pMLtilde[i] = const1tilde*(pMr[i]-mean_mR) + const3tilde*(pM[i]-mean_m1) - const5*pMLtilde[i];
-}
-__global__ void FinalConditionIAENCC_kernel (ScalarType *pLtilde, const ScalarType *pMr, const ScalarType *pM, const ScalarType *pMtilde, ScalarType const1tilde, ScalarType const3tilde, ScalarType const5, ScalarType mean_m1, ScalarType mean_mR, IntType n) {
-  int i = threadIdx.x + blockIdx.x*blockDim.x;
-  if (i < n) pLtilde[i] = const1tilde*(pMr[i]-mean_mR) + const3tilde*(pM[i]-mean_m1) - const5*pMtilde[i];
+// the terms of NCCSums of one value k (grid point k % nl, component k / nl)
+struct NCCTerms {
+  const ScalarType *pW, *pA, *pB, *pT, *pWts;
+  IntType nl;
+  __host__ __device__ NCCSums operator()(IntType k) const {
+    const double w = pW != nullptr ? static_cast<double>(pW[k % nl]) : 1.0;
+    const double a = pA[k], b = pB[k];
+    const double t = pT != nullptr ? static_cast<double>(pT[k]) : 0.0;
+    const double c = pWts != nullptr ? static_cast<double>(pWts[k / nl]) : 1.0;
+    NCCSums s;
+    s.w = w; s.a = w*a; s.b = w*b; s.aa = w*a*a; s.bb = w*b*b; s.ab = w*a*b;
+    s.t = w*t; s.at = w*a*t; s.bt = w*b*t; s.l2 = w*c*(a - b)*(a - b);
+    return s;
+  }
+};
+struct NCCPlus {
+  __host__ __device__ NCCSums operator()(const NCCSums& x, const NCCSums& y) const {
+    NCCSums s;
+    s.w = x.w + y.w; s.a = x.a + y.a; s.b = x.b + y.b; s.aa = x.aa + y.aa; s.bb = x.bb + y.bb;
+    s.ab = x.ab + y.ab; s.t = x.t + y.t; s.at = x.at + y.at; s.bt = x.bt + y.bt; s.l2 = x.l2 + y.l2;
+    return s;
+  }
+};
+
+// NCCSums of a, b and (if pT is not null) t, over the nl*nc values of this task; pW: the mask
+// (may be null); pWts: the weights of the components (for l2; may be null)
+static NCCSums ComputeNCCSums(const ScalarType *pW, const ScalarType *pA, const ScalarType *pB,
+                              const ScalarType *pT, const ScalarType *pWts, IntType nl, IntType nc) {
+  NCCTerms terms;
+  terms.pW = pW; terms.pA = pA; terms.pB = pB; terms.pT = pT; terms.pWts = pWts; terms.nl = nl;
+  NCCSums zero;
+  zero.w = zero.a = zero.b = zero.aa = zero.bb = zero.ab = zero.t = zero.at = zero.bt = zero.l2 = 0.0;
+  return thrust::transform_reduce(thrust::device, thrust::counting_iterator<IntType>(0),
+                                  thrust::counting_iterator<IntType>(nl*nc), terms, zero, NCCPlus());
 }
 
-/* Compute the Registration Functional */
-PetscErrorCode EvaluateFunctionalNCC::ComputeScaleMask() {
-  PetscErrorCode ierr = 0;
-  //dim3 block(256, 1, 1);
-  //dim3 grid((nl + 255)/256, nc, 1);
-  //ScalarType *res = nullptr;
-  PetscFunctionBegin;
-  
-  // not implemented
-  
-  PetscFunctionReturn(ierr);
-}
-
-/* Compute the Registration Functional */
+/* sums for the scale: of the template (pMt) and the reference image, with l2 */
 PetscErrorCode EvaluateFunctionalNCC::ComputeScale() {
   PetscErrorCode ierr = 0;
-  //cublasStatus_t stat;
-  cublasHandle_t handle; 
-  dim3 block(256, 1, 1);
-  dim3 grid((nl + 255)/256, nc, 1);
-  ScalarType *res = nullptr;
-  //ScalarType sum = 0.0;
   PetscFunctionBegin;
-  
-  // compute local sums
-  sum_mT_loc = thrust::reduce(thrust::device, pMt, pMt+nl*nc);
-  sum_mR_loc = thrust::reduce(thrust::device, pMr, pMr+nl*nc);
-  
-  cublasCreate(&handle);
 
-  cublasSnrm2(handle, nl*nc, pMt, 1, &norm_mT_loc);
-  norm_mT_loc *= norm_mT_loc;
-  cublasSnrm2(handle, nl*nc, pMr, 1, &norm_mR_loc);
-  norm_mR_loc *= norm_mR_loc;
-  cublasSdot(handle, nl*nc, pMt, 1, pMr, 1, &inpr_mT_mR_loc);
+  sums = ComputeNCCSums(pW, pMt, pMr, nullptr, pWts, nl, nc);
+  cudaCheckKernelError();
 
-  cublasDestroy(handle);
-  
-  ierr = AllocateMemoryOnce(res, grid.x*grid.y*sizeof(ScalarType)); CHKERRQ(ierr);
-  
-  DistanceMeasureFunctionalGPU<256><<<grid, block>>>(res, pWts, pMr, pMt, nl);
-  cudaDeviceSynchronize();
-  cudaCheckKernelError();
-  
-  ReductionSum<1024><<<1, 1024>>>(res, grid.x*grid.y);
-  cudaDeviceSynchronize();
-  cudaCheckKernelError();
-  
-  ierr = cudaMemcpy(reinterpret_cast<void*>(&norm_l2_loc), reinterpret_cast<void*>(res), sizeof(ScalarType), cudaMemcpyDeviceToHost); CHKERRCUDA(ierr);
-    
-  FreeMemory(res);
-  
   PetscFunctionReturn(ierr);
 }
 
-/* Compute the Registration Functional */
+/* sums of the functional: of the deformed template (pM) and the reference image */
 PetscErrorCode EvaluateFunctionalNCC::ComputeFunctional() {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
-  
-  // compute local sums
-  sum_mR_loc = thrust::reduce(thrust::device, pMr, pMr+nl*nc);
-  sum_m1_loc = thrust::reduce(thrust::device, pM, pM+nl*nc);
 
-  //cublasStatus_t stat;
-  cublasHandle_t handle; 
-
-  cublasCreate(&handle);
-
-  cublasSnrm2(handle, nl*nc, pM, 1, &norm_m1_loc);
-  norm_m1_loc *= norm_m1_loc;
-  cublasSnrm2(handle, nl*nc, pMr, 1, &norm_mR_loc);
-  norm_mR_loc *= norm_mR_loc;
-  cublasSdot(handle, nl*nc, pM, 1, pMr, 1, &inpr_m1_mR_loc);
-
-  cublasDestroy(handle);
-  
-  PetscFunctionReturn(ierr);
-}
-
-/* Compute the Registration Functional */
-PetscErrorCode EvaluateFunctionalNCC::ComputeFunctionalMask() {
-  PetscErrorCode ierr = 0;
-  PetscFunctionBegin;
-    
-  // not implemented 
-  PetscFunctionReturn(ierr);
-}
-
-/* Final Condition for Adjoint Equation */
-PetscErrorCode FinalConditionNCC::ComputeFinalConditionAE() {
-  PetscErrorCode ierr = 0;
-  PetscFunctionBegin;
-  
-  dim3 block(256,1,1);
-  dim3 grid((nl*nc + 255)/256,1,1);
-
-  FinalConditionAENCC_kernel<<<grid, block>>>(pL, pMr, pM, const1, const2, mean_m1, mean_mR, nl*nc);
+  sums = ComputeNCCSums(pW, pM, pMr, nullptr, nullptr, nl, nc);
   cudaCheckKernelError();
-  
+
   PetscFunctionReturn(ierr);
 }
 
-/* Final Condition for Adjoint Equation */
-PetscErrorCode FinalConditionNCC::ComputeFinalConditionMaskAE() {
-  PetscErrorCode ierr = 0;
-  PetscFunctionBegin;
-  
-  // not implemented 
-  PetscFunctionReturn(ierr);
-}
-
+/* sums of the final condition of the adjoint equation: of the deformed template and the
+   reference image */
 PetscErrorCode FinalConditionNCC::ComputeInnerProductsFinalConditionAE() {
   PetscErrorCode ierr = 0;
-  //cublasStatus_t stat;
-  cublasHandle_t handle; 
   PetscFunctionBegin;
 
-  // compute local sums
-  sum_mR_loc = thrust::reduce(thrust::device, pMr, pMr+nl*nc);
-  sum_m1_loc = thrust::reduce(thrust::device, pM, pM+nl*nc);
-  
-  cublasCreate(&handle);
-  
-  cublasSdot(handle, nl*nc, pM, 1, pM, 1, &norm_m1_loc);
-  cublasSdot(handle, nl*nc, pMr, 1, pMr, 1, &norm_mR_loc);
-  cublasSdot(handle, nl*nc, pM, 1, pMr, 1, &inpr_m1_mR_loc);
-  
-  cublasDestroy(handle);
+  sums = ComputeNCCSums(pW, pM, pMr, nullptr, nullptr, nl, nc);
+  cudaCheckKernelError();
 
   PetscFunctionReturn(ierr);
 }
 
+/* and of the incremental state (pMtilde, or pLtilde if inplace) */
 PetscErrorCode FinalConditionNCC::ComputeInnerProductsFinalConditionIAE(bool inplace) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
-  
-  const ScalarType *pMLtilde = pMtilde;
-  if (inplace) pMLtilde = pLtilde;
-  
-  sum_mR_loc = thrust::reduce(thrust::device, pMr, pMr+nl*nc);
-  sum_m1_loc = thrust::reduce(thrust::device, pM, pM+nl*nc);
-  sum_mtilde_loc = thrust::reduce(thrust::device, pMLtilde, pMLtilde+nl*nc);
 
-  //cublasStatus_t stat;
-  cublasHandle_t handle; 
-  cublasCreate(&handle);
+  const ScalarType *pMLtilde = inplace ? pLtilde : pMtilde;
+  sums = ComputeNCCSums(pW, pM, pMr, pMLtilde, nullptr, nl, nc);
+  cudaCheckKernelError();
 
-  ScalarType norm_mtilde_loc = 0;
-  cublasSnrm2(handle, nl*nc, pMLtilde, 1, &norm_mtilde_loc);
-  norm_mtilde_loc *= norm_mtilde_loc;
-  
-  cublasSdot(handle, nl*nc, pMr, 1, pMLtilde, 1, &inpr_mR_mtilde_loc);
-  ierr = Assert(!PetscIsNanReal(inpr_mR_mtilde_loc), "is nan"); CHKERRQ(ierr);
-  cublasSdot(handle, nl*nc, pM, 1, pMLtilde, 1, &inpr_m1_mtilde_loc);
-  ierr = Assert(!PetscIsNanReal(inpr_m1_mtilde_loc), "is nan"); CHKERRQ(ierr);
-  cublasSnrm2(handle, nl*nc, pM, 1, &norm_m1_loc);
-  norm_m1_loc *= norm_m1_loc;
-  ierr = Assert(!PetscIsNanReal(norm_m1_loc), "is nan"); CHKERRQ(ierr);
-  cublasSnrm2(handle, nl*nc, pMr, 1, &norm_mR_loc);
-  norm_mR_loc *= norm_mR_loc;
-  ierr = Assert(!PetscIsNanReal(norm_mR_loc), "is nan"); CHKERRQ(ierr);
-  cublasSdot(handle, nl*nc, pM, 1, pMr, 1, &inpr_m1_mR_loc);
-  ierr = Assert(!PetscIsNanReal(inpr_m1_mR_loc), "is nan"); CHKERRQ(ierr);
-  
-  cublasDestroy(handle);
+  PetscFunctionReturn(ierr);
+}
+
+/* Final Condition for Adjoint Equation (const1, const2, the means: from the sums) */
+PetscErrorCode FinalConditionNCC::ComputeFinalConditionAE() {
+  PetscErrorCode ierr = 0;
+  PetscFunctionBegin;
+
+  dim3 block(256,1,1);
+  dim3 grid((nl*nc + 255)/256,1,1);
+
+  FinalConditionAENCC_kernel<<<grid, block>>>(pL, pW, pMr, pM, const1, const2, mean_m1, mean_mR, nl, nl*nc);
+  cudaCheckKernelError();
 
   PetscFunctionReturn(ierr);
 }
@@ -479,29 +415,17 @@ PetscErrorCode FinalConditionNCC::ComputeInnerProductsFinalConditionIAE(bool inp
 PetscErrorCode FinalConditionNCC::ComputeFinalConditionIAE(bool inplace) {
   PetscErrorCode ierr = 0;
   PetscFunctionBegin;
-  
+
   dim3 block(256,1,1);
   dim3 grid((nl*nc + 255)/256,1,1);
-    
-  ScalarType const1tilde = const1 - const2;
-  ScalarType const3tilde = const3 - const4;
-  if (inplace) {
-    FinalConditionIAENCC_kernel<<<grid, block>>>(pLtilde, pMr, pM, const1tilde, const3tilde, const5, mean_m1, mean_mR, nl*nc);
-  } else {
-    FinalConditionIAENCC_kernel<<<grid, block>>>(pLtilde, pMr, pM, pMtilde, const1tilde, const3tilde, const5, mean_m1, mean_mR, nl*nc);
-  }
-  cudaCheckKernelError();
-  
-  PetscFunctionReturn(ierr);
-}
 
-/* Final Condition for Incremental Adjoint Equation */
-PetscErrorCode FinalConditionNCC::ComputeFinalConditionMaskIAE(bool inplace) {
-  PetscErrorCode ierr = 0;
-  PetscFunctionBegin;
-  
-  // not implemented
-  
+  const ScalarType const1tilde = const1 - const2;
+  const ScalarType const3tilde = const3 - const4;
+  const ScalarType *pMLtilde = inplace ? pLtilde : pMtilde;
+  FinalConditionIAENCC_kernel<<<grid, block>>>(pLtilde, pW, pMr, pM, pMLtilde, const1tilde, const3tilde, const5,
+                                               mean_m1, mean_mR, mean_mtilde, nl, nl*nc);
+  cudaCheckKernelError();
+
   PetscFunctionReturn(ierr);
 }
 

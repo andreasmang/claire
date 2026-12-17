@@ -587,8 +587,10 @@ void RegOpt::RegisterClaireOptions(OptionTable& t) {
     t.Value("--template-list", "<file>", "text file with the template images, one per line",
             [this](const std::string& v) { ReadImageList("--template-list", v, this->m_FileNames.mt); })
         .Deprecated("-mtf");
-    t.String("--mask", &this->m_FileNames.mask, "mask for the distance measure (an indicator function; should be\n"
-             "smooth)").Deprecated("-mask");
+    t.String("--mask", &this->m_FileNames.mask, "mask for the distance measure: a weight in [0, 1], e.g. a smooth\n"
+             "indicator function of the region to match (sl2: the squared\n"
+             "difference weighted by the mask; ncc: the correlation of the\n"
+             "inner product weighted by the mask)").Deprecated("-mask");
     t.Value("--component-weights", "<w1,w2,...>", "weights of the image components in the distance measure\n"
             "(should sum to one)",
             [this](const std::string& v) {

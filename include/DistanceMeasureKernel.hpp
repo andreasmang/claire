@@ -45,31 +45,37 @@ struct EvaluateFunctionalSL2 {
 
 IntType GetTempResSize(IntType nl, IntType nc);
 
+/* sums of the NCC, accumulated in double; with a mask (--mask), weighted by the mask w (one value
+   per grid point, the same for all image components; without, w = 1), over all components. The
+   (masked) NCC is the NCC of the inner product <a,b>_w = sum_x w(x) a(x) b(x): its means are a/w
+   and b/w, its (co)variances ab - a b/w, aa - a a/w and bb - b b/w. a: the deformed template (or
+   the template), b: the reference image, t: the incremental state (the Hessian) */
+struct NCCSums {
+  double w;    // sum w
+  double a;    // sum w a
+  double b;    // sum w b
+  double aa;   // sum w a^2
+  double bb;   // sum w b^2
+  double ab;   // sum w a b
+  double t;    // sum w t
+  double at;   // sum w a t
+  double bt;   // sum w b t
+  double l2;   // sum w c_k (a - b)^2, c_k the weight of component k (the scale of the NCC)
+};
+
 struct EvaluateFunctionalNCC {
-  const ScalarType *pW;
+  const ScalarType *pW;     // the mask or null
   const ScalarType *pM;
   const ScalarType *pMr;
   const ScalarType *pMt;
   const ScalarType *pWts;
-  ScalarType norm_l2_loc;
-  ScalarType norm_m1_loc;
-  ScalarType norm_mT_loc;
-  ScalarType norm_mR_loc;
-  ScalarType inpr_m1_mR_loc;
-  ScalarType inpr_mT_mR_loc;
-  ScalarType sum_m1_loc;
-  ScalarType sum_mT_loc;
-  ScalarType sum_mR_loc;
-  
+  NCCSums sums;             // of this task
+
   IntType nl;
   IntType nc;
-  
-  ScalarType value;
-  
-  PetscErrorCode ComputeFunctional();
-  PetscErrorCode ComputeScale();
-  PetscErrorCode ComputeFunctionalMask();
-  PetscErrorCode ComputeScaleMask();
+
+  PetscErrorCode ComputeFunctional();   // sums of m1 (pM) and mR
+  PetscErrorCode ComputeScale();        // sums of mT (pMt) and mR, with l2
 };
 
 struct FinalConditionSL2 {
@@ -95,35 +101,24 @@ struct FinalConditionNCC {
   const ScalarType *pMtilde;
   const ScalarType *pM;
   const ScalarType *pMr;
-  const ScalarType *pW;
-  const ScalarType *pWts;
+  const ScalarType *pW;     // the mask or null
   ScalarType const1;
   ScalarType const2;
   ScalarType const3;
   ScalarType const4;
   ScalarType const5;
-  ScalarType norm_m1_loc;
-  ScalarType norm_mR_loc;
-  ScalarType norm_mtilde_loc;
-  ScalarType inpr_m1_mR_loc;
-  ScalarType inpr_m1_mtilde_loc;
-  ScalarType inpr_mR_mtilde_loc;
-  ScalarType sum_m1_loc;
-  ScalarType sum_mR_loc;
-  ScalarType sum_mtilde_loc;
   ScalarType mean_m1;
   ScalarType mean_mR;
-  
-  
+  ScalarType mean_mtilde;
+  NCCSums sums;             // of this task
+
   IntType nl;
   IntType nc;
-  
+
   PetscErrorCode ComputeFinalConditionAE();
-  PetscErrorCode ComputeFinalConditionMaskAE();
   PetscErrorCode ComputeFinalConditionIAE(bool);
-  PetscErrorCode ComputeFinalConditionMaskIAE(bool);
-  PetscErrorCode ComputeInnerProductsFinalConditionAE();
-  PetscErrorCode ComputeInnerProductsFinalConditionIAE(bool);
+  PetscErrorCode ComputeInnerProductsFinalConditionAE();       // sums of m1 and mR
+  PetscErrorCode ComputeInnerProductsFinalConditionIAE(bool);  // and of mtilde
 };
 
 } // namespace DistanceMeasureKernel

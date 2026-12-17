@@ -856,6 +856,12 @@ elif cmd == "spacing":   # niiv spacing <image> <out>: twice the voxel size alon
     pixdim[1] *= 2
     struct.pack_into(e + "8f", header, 76, *pixdim)
     write(sys.argv[3], header, e, datatype, data)
+elif cmd == "mask":      # niiv mask <image> <out>: float32, smooth, 1 in the center, 0 on the boundary
+    import math
+    n1, n2, n3 = dim[1], dim[2], dim[3]
+    bump = lambda i, n: 0.5 * (1.0 - math.cos(2.0 * math.pi * i / n))
+    write(sys.argv[3], header, e, 16, [bump(k % n1, n1) * bump(k // n1 % n2, n2) * bump(k // (n1 * n2), n3)
+                                       for k in range(len(data))])
 elif cmd == "geometry":  # niiv geometry <image> <out>: int16 (0..1000), scl_slope 2, scl_inter 10, voxel size
     # 1.5 x 0.8 x 2, rotated and shifted (qform and sform)
     struct.pack_into(e + "8f", header, 76, 1.0, 1.5, 0.8, 2.0, 0, 0, 0, 0)
@@ -1038,6 +1044,35 @@ if command -v python3 > /dev/null; then
   niiv spacing "$image" "$fmt/spacing.nii.gz"
   run img-spacing 0 claire -r "$image" -t "$fmt/spacing.nii.gz" --newton-max-iter 1
   contains img-spacing err "have the same grid size but different voxel sizes"
+  # --mask weights the distance (12/2026): with ncc in the GPU build, the mask was not used
+  # for the gradient and the Hessian (neither was set), and the scale and the distance were
+  # computed from uninitialized values; with --scale-continuation, the mask was not used at all.
+  # Images from files (a synthetic problem does not use the mask); a smooth mask, 1 in the center
+  # and 0 on the boundary. With the mask, another solution than without. ncc with
+  # --scale-continuation (also without a mask): the scale was computed from the images of the
+  # first level only (the gradient of the later levels was too small to iterate), and the
+  # distance of the smoothed images in single precision (it became negative)
+  mkdir -p "$fmt/mask"
+  run mask-images 0 claire --synthetic 0 --grid-size 32 --newton-max-iter 1 \
+      --save template-image,reference-image -o "$fmt/mask"
+  niiv mask "$fmt/mask/template-image.nii.gz" "$fmt/mask.nii.gz"
+  for d in sl2 ncc; do
+    for c in "" scale; do
+      name=mask-$d${c:+-$c}
+      reg=(claire -r "$fmt/mask/reference-image.nii.gz" -t "$fmt/mask/template-image.nii.gz" --distance "$d"
+           ${c:+--scale-continuation})
+      run "$name" 0 "${reg[@]}" --mask "$fmt/mask.nii.gz"
+      run "$name-none" 0 "${reg[@]}"
+      contains "$name" out "solver converged"
+      contains "$name-none" out "solver converged"
+      # with the mask 0.26 (sl2), 0.28 (ncc), 0.26 and 0.27 (scale); without 0.091, 0.096, 0.094
+      # and 0.091 (previously, ncc with --scale-continuation: -2.8e-5 without, 0.99 with the mask)
+      between "$(mismatch "$name")" 0 0.4 "$name: relative mismatch"
+      between "$(mismatch "$name-none")" 0 0.2 "$name-none: relative mismatch"
+      [[ -n $(mismatch "$name") && $(mismatch "$name") != "$(mismatch "$name-none")" ]]
+      check $? "$name: the same relative mismatch with and without --mask ($(mismatch "$name"))"
+    done
+  done
 else
   echo "  note: python3 not found; the tests of image formats are skipped"
 fi

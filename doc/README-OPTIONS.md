@@ -37,7 +37,7 @@ The programs are `claire` (registration), `claire-tools` (post-processing; one c
 | `-mrc <n> <files>`, `-mtc <n> <files>` | `--reference`, `--template` once per file | old form still accepted |
 | `-mrf <file>` | `--reference-list <file>` | text file, one image per line |
 | `-mtf <file>` | `--template-list <file>` | |
-| `-mask <file>` | `--mask <file>` | |
+| `-mask <file>` | `--mask <file>` | weight of the distance in [0, 1], e.g. a smooth indicator function of the region to match; `sl2` and `ncc` (with `ncc`, the correlation of the inner product weighted by the mask; previously wrong in the GPU build); also with `--scale-continuation` (previously not used there); images from files (not with `--synthetic`) |
 | `-objwts <w1,...>` | `--component-weights <w1,...>` | |
 | `-nc <int>` | `--components <int>` | synthetic problems (with images, the number of files) |
 | `-v1`, `-v2`, `-v3 <file>` | `--velocity-x1`, `--velocity-x2`, `--velocity-x3 <file>` | initial guess |
@@ -80,14 +80,14 @@ The values of `--save` and `--log` can be combined: `--save velocity,deformed-te
 | `-regnorm <type>` | `--regularization <type>` | `h1-seminorm` (`h1s`, `h1sn`), `h2-seminorm` (`h2s`, `h2sn`), `h3-seminorm` (`h3s`, `h3sn`), `h1-norm` (`h1`), `h2-norm` (`h2`), `h3-norm` (`h3`), `h1-seminorm-div` (`h1s-div`; default), `h1-seminorm-stokes` (`h1s-stokes`), `l2-norm` (`l2`); the GPU build rejects `h3-norm` and `h1-seminorm-stokes` (exit code 2) |
 | `-beta <dbl>` | `--beta <dbl>` | |
 | `-beta-div <dbl>` | `--beta-div <dbl>` | |
-| `-distance <type>` | `--distance <type>` | `sl2`, `ncc` |
+| `-distance <type>` | `--distance <type>` | `sl2`, `ncc` (scaled: for the input images, its value is that of `sl2`; computed in double precision, previously in single precision) |
 | `-train <type>` | `--beta-search <type>` | `binary`, `binary-beta-div` (`binary2D`: also searches `--beta-div`), `reduce` |
 | `-jbound <dbl>` | `--jacobian-bound <dbl>` | lower bound b on det(grad(y)) for `--beta-search` (default 0.1; upper bound 1/b) |
 | `-betacont <dbl>` | `--beta-target <dbl>` | continuation in beta down to this value |
 | `-betacont2D <dbl> <dbl>` | `--beta-target <dbl> --beta-div-target <dbl>` | continuation in both; old form still accepted |
 | `-betainit <dbl>` | `--beta-init <dbl>` | |
 | `-beta-div-init`, `-beta-div-min <dbl>` | `--beta-div-init`, `--beta-div-min <dbl>` | |
-| `-scalecont` | `--scale-continuation` | |
+| `-scalecont` | `--scale-continuation` | with `ncc`, the scale of the distance from the smoothed images of each level (previously of the first level only: the gradient of the later levels was so small that the solver stopped without iterating) |
 | `-gridcont` | `--grid-continuation` | not available in the GPU build (exit code 2) |
 
 ### Optimization
