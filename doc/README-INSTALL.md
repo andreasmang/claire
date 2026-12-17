@@ -19,7 +19,7 @@ make -j 8 GPU_VERSION=80
 
 Set `GPU_VERSION` to the compute capability of your GPU without the dot, for example 70 for V100, 80 for A100, 89 for L40S, or 90 for H100 and H200 (see [NVIDIA's list](https://developer.nvidia.com/cuda-gpus)). If you leave it out, PETSc's configure detects the GPU itself and therefore has to run on a node with a GPU. On clusters that use Slurm, start the binaries with `srun` (see [Executing CLAIRE](#execclaire)).
 
-Tested GPUs (12/2026, v0.09b to v0.09g, CUDA 12.9, GCC 12.4, OpenMPI 4.1.8; the dependencies, the build and `make test` as described here, from a fresh clone; v0.09e to v0.09g with PnetCDF and `pyclaire`, so that `make test` also checks NetCDF files and the Python bindings): V100 (`GPU_VERSION=70`), T4 (75), A100 (80), RTX A5000 (86), L40S (89), H200 (90) and RTX PRO 6000 Blackwell (120). The example registration of doc/data gave the same result on all of them. For the V100 (and older GPUs), a future CUDA release will not compile anymore (CUDA 12.9 announces it; the build silences this note); with CUDA 12.9 the build works.
+Tested GPUs (12/2026, v0.09b to v0.09h, CUDA 12.9, GCC 12.4, OpenMPI 4.1.8; the dependencies, the build and `make test` as described here, from a fresh clone; v0.09e to v0.09h with PnetCDF and `pyclaire`, so that `make test` also checks NetCDF files and the Python bindings): V100 (`GPU_VERSION=70`), T4 (75), A100 (80), RTX A5000 (86), L40S (89), H200 (90) and RTX PRO 6000 Blackwell (120). The example registration of doc/data gave the same result on all of them. For the V100 (and older GPUs), a future CUDA release will not compile anymore (CUDA 12.9 announces it; the build silences this note); with CUDA 12.9 the build works.
 
 The environment variables need to be sourced every time you log out of your computer or start a new bash (`source env_source.sh`). As an alternative, you can add the content of `env_source.sh` (for example) to your `.bashrc` or `.bash_profile`.
 
@@ -62,7 +62,7 @@ srun -n 4 --mpi=pmi2 apptainer exec --nv claire.sif claire --synthetic 0 --grid-
 
 With Slurm, a program started directly in a batch script, or with `srun` without `--mpi=pmi2`, stops when Open MPI starts ("The application appears to have been direct launched using srun, but OMPI was not built with SLURM's PMI support"); `--mpi=pmix` does not work with the Open MPI of the image if Slurm uses PMIx 5. With `--mpi=pmi2`, an error that stops the programs with `MPI_Abort` (e.g., out of GPU memory, which can happen on one task only) ends the job step with exit code 143 instead of 1, as PMI2 passes no exit code for an abort. Folders outside your home folder and the current folder may have to be made available with `-B`, e.g. `apptainer exec --nv -B /scratch claire.sif ...`. To check the image on your GPU, run the tests of the solver, e.g. `apptainer exec --nv claire.sif claire-test registration` (exit code 0: passed; more in [Running CLAIRE](README-RUNME.md#testing)).
 
-Tested (12/2026): the image of v0.09g, published by GitHub Actions and pulled from ghcr.io with Apptainer, on V100, T4, A100, RTX A5000, L40S, H200 and RTX PRO 6000 Blackwell GPUs with Slurm (`srun --mpi=pmi2`): the example registration, with the same result as the native build, the unit tests and the command line tests; on 2 RTX A5000 GPUs also with `srun --mpi=pmi2 -n 2`, with `mpirun -n 2` in the container and without Slurm, as on a workstation, and the `pyclaire` test and [pyclaire01.py](examples/pyclaire01.py) on 1 and 2 GPUs. Apptainer runs the same image that Docker pulls, but we have not run Docker itself on a GPU. The image of v0.09f passed the same tests except 3 tests of a file that cannot be written, which ended with exit code 143 instead of 1 (fixed in v0.09g, see the [news](README-NEWS.md)).
+Tested (12/2026): the image of v0.09h, published by GitHub Actions and pulled from ghcr.io with Apptainer, on V100, T4, A100, RTX A5000, L40S, H200 and RTX PRO 6000 Blackwell GPUs with Slurm (`srun --mpi=pmi2`): the example registration, with the same result as the native build, the unit tests and the command line tests; on 2 RTX A5000 GPUs also with `srun --mpi=pmi2 -n 2`, with `mpirun -n 2` in the container and without Slurm, as on a workstation, and the `pyclaire` test and [pyclaire01.py](examples/pyclaire01.py) on 1 and 2 GPUs. Apptainer runs the same image that Docker pulls, but we have not run Docker itself on a GPU. The image of v0.09f passed the same tests except 3 tests of a file that cannot be written, which ended with exit code 143 instead of 1 (fixed in v0.09g, see the [news](README-NEWS.md)).
 
 ### Step by Step  <a name="stepbystep"></a>
 
@@ -111,7 +111,7 @@ In this section we provide a more detailed description of the installation proce
 
 |Test   | Compiler  | MPI            | CUDA | PETSc  | CPU    | GPU   | System       |
 |---    |---------- |-----           |------|------- |---     |---    |---           |
-|v0.09c to v0.09g (12/2026)| GCC 12.4  | OpenMPI 4.1.8  | 12.9 | 3.21.0 | x86_64 | GV100, TU104, GA100, GA102, AD102, GH100, GB202 (V100, T4, A100, RTX A5000, L40S, H200, RTX PRO 6000 Blackwell) | Rocky Linux 9.6 (Tufts HPC) |
+|v0.09c to v0.09h (12/2026)| GCC 12.4  | OpenMPI 4.1.8  | 12.9 | 3.21.0 | x86_64 | GV100, TU104, GA100, GA102, AD102, GH100, GB202 (V100, T4, A100, RTX A5000, L40S, H200, RTX PRO 6000 Blackwell) | Rocky Linux 9.6 (Tufts HPC) |
 |11/2026| GCC 12.4  | OpenMPI 4.1.8  | 12.9 | 3.21.0 | x86_64 | GA100 | Rocky Linux 9.6 (Tufts HPC) |
 |b5213fa| GCC 9.3   | OpenMPI 4.0.3  | 11.0 | 3.14.2 | x86_64 | GA102 | Ubuntu 20.04 |
 |6f40316| GCC 9.3   | OpenMPI 4.0.3  | 11.1 | 3.14.2 | x86_64 | GK110 | Ubuntu 20.04 |
@@ -364,7 +364,7 @@ srun --overlap -n 1 --mpi=pmix ./bin/claire --synthetic 0 --grid-size 128
 
 GPU types on the cluster and the matching `GPU_VERSION` (build the dependencies and CLAIRE for the GPU you run on):
 
-| GPU (`--gres=gpu:<type>:1`) | GPU_VERSION | tested (v0.09g) |
+| GPU (`--gres=gpu:<type>:1`) | GPU_VERSION | tested (v0.09h) |
 | ---                         | ---         | ---             |
 | `v100`                      | 70          | yes             |
 | `t4`                        | 75          | yes             |
